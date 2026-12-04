@@ -430,6 +430,35 @@ struct CoreTests {
         check(noUnits.present == 4812 && noUnits.previous == 4650 && noUnits.units == 162, "without a stated consumption: the closest pair")
         check(BillReader.find("pres rdg", in: "x/pres.rdg.") != nil && BillReader.find("units", in: "unils") != nil,
               "labels found through misreads")
+
+        // BESCOM slips as the iPhone read them (2026-12-04, made-up numbers): "Net" read as "Nel" or "Nol", the rupee
+        // sign as a digit, the faded top of a 9 as 0 (the receipt line at the foot has the amount right), and the
+        // previous reading off by one digit (the stated consumption puts it right)
+        let s1 = BillReader.read([
+            "ELECTRICITY BILL",
+            "Pres. Rdg. | 5531",
+            "Prev. Rdg. | 4316",
+            "Conslant",
+            "Consumption(Uniis) | 215",
+            "Sub-Tolal-1 | 1210.40",
+            "Bill Amount(1-2) | 312.40",
+            "Cur.Demand Payable | 7812.40",
+            "Nol Payable | 3 085.00",
+            "Due Date | 18/12/2026",
+            "ASD to be paid:Rs.1800 (ignore if paid)",
+            "1234509876#985 | 94/12/2026 | 12",
+        ])
+        eq(s1.amount, 98_500, "the receipt line's amount when the payable one is misread")
+        eq(s1.present, 5531, "present reading kept")
+        eq(s1.previous, 5316, "previous reading put right by the consumption")
+        eq(s1.units, 215, "consumption")
+        let s2 = BillReader.read(["Nel Payable | 7 1840.00", "Due Date | 18/12/2026", "4.12345098761840"])
+        eq(s2.amount, 184_000, "a rupee sign read as a 7")
+        eq(BillReader.money(in: "3 085.00"), [], "a misread 9 is not ₹85")
+        eq(BillReader.money(in: "bill amount(1-2)"), [], "no amount in (1-2)")
+        eq(BillReader.money(in: "7 1,840.00"), [184_000], "rupee sign read as a digit, with a comma")
+        check(BillReader.oneDigitOff(5316, 4316) && !BillReader.oneDigitOff(5316, 4317) && !BillReader.oneDigitOff(5316, 15316),
+              "one digit off")
     }
 
     static func rowTests() {

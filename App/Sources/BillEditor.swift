@@ -123,6 +123,11 @@ struct BillEditorView: View {
                     } else if let g = guess, !g.isEmpty {
                         Text("Read from the bill").font(.system(size: 15, weight: .semibold)).foregroundStyle(Theme.text)
                         Text(summary(g)).font(.system(size: 13)).foregroundStyle(Theme.dim)
+                        if let a = g.amount, let cur = Money.parse(amountText), cur != a {
+                            let note: String = "The amount below is " + Money.format(cur) + "; the bill seems to say " + Money.format(a) + "."
+                            Text(note).font(.system(size: 12)).foregroundStyle(Theme.amber)
+                                .fixedSize(horizontal: false, vertical: true)
+                        }
                         Text("Check it before saving.").font(.system(size: 12)).foregroundStyle(Theme.faint)
                     } else {
                         Text("Couldn't read this bill").font(.system(size: 15, weight: .semibold)).foregroundStyle(Theme.text)
@@ -282,8 +287,9 @@ struct BillEditorView: View {
         apply(g)
     }
 
-    /// A saved bill's pages read again (after a reader fix): what the bill says replaces the amount, units, date and
-    /// company shown here, and its reading is offered again. Nothing is kept until "Save bill".
+    /// A saved bill's pages read again (after a reader fix): what the bill says replaces the units, date and company
+    /// shown here, and its reading is offered again. An amount already saved stays (the card says when the bill seems
+    /// to say another). Nothing is kept until "Save bill".
     private func reread() async {
         guard !reading else { return }
         let b = bill
@@ -295,8 +301,8 @@ struct BillEditorView: View {
         reading = false
         guess = g
         saveReading = true
-        if let a = g.amount { amountText = Money.plain(a) }
-        if let v = g.vendor { bill.title = v }
+        if amountText.isEmpty, let a = g.amount { amountText = Money.plain(a) }
+        if let v = g.vendor, !bill.title.localizedCaseInsensitiveContains(v) { bill.title = v }
         if let d = g.billDate { hasDate = true; date = d }
         if let u = g.units { unitsText = Money.units(u).replacingOccurrences(of: ",", with: "") }
     }

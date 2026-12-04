@@ -97,8 +97,9 @@ enum BillReader {
         return t.trimmingCharacters(in: .whitespaces)
     }
 
-    /// Where a label sits in a piece of text, forgiving what the recogniser gets wrong on thermal slips: "l" for
-    /// "t" ("Unils", "Accounl", "Dale"), and dots, brackets and missing spaces ("Pres.Rdg.", "Consumption(Units)").
+    /// Where a label sits in a piece of text, forgiving what the recogniser gets wrong on thermal slips: "l" and "i"
+    /// for "t" ("Unils", "Uniis", "Accounl", "Dale"), "e", "a" and "o" for each other ("Nol Payable", "Rata"), and
+    /// dots, brackets and missing spaces ("Pres.Rdg.", "Consumption(Units)").
     static func find(_ key: String, in text: String) -> Range<String.Index>? {
         let words = loose(key).split(separator: " ").map { NSRegularExpression.escapedPattern(for: String($0)) }
         guard !words.isEmpty else { return nil }
@@ -112,7 +113,8 @@ enum BillReader {
     static func loose(_ s: String) -> String {
         String(s.map { c -> Character in
             switch c {
-            case "l": return "t"
+            case "l", "i": return "t"
+            case "a", "o": return "e"
             case ".", "(", ")", ":", "/", "-", "_", "[", "]": return " "
             default: return c
             }
@@ -163,6 +165,9 @@ enum BillReader {
     static let badTotalWords = ["unit", "kwh", "tax", "gst", "consum", "sub", "paid", "previous", "arrear", "rebate",
                                 "discount", "rate", "charges"]
 
+    /// The labels before "bill amount" say what is to be paid; "bill amount" and the bare words after it are weaker.
+    static let strongAmountKeys = amountKeys.firstIndex(of: "bill amount") ?? amountKeys.count
+
     static func amount(_ low: [String]) -> Paise? {
         var best: (prio: Int, value: Paise)? = nil
         for (i, l) in low.enumerated() {
@@ -181,10 +186,25 @@ enum BillReader {
                 break
             }
         }
+        if let b = best, b.prio < strongAmountKeys { return b.value }
+        // BESCOM's receipt line has the payable amount right when the printed one is misread (a faded 9 read as 0)
+        if let r = receiptAmount(low) { return r }
         if let b = best { return b.value }
         // No labelled total: the largest amount written with a rupee sign.
         let marked = low.flatMap { money(in: $0, markedOnly: true) }.filter { $0 > 0 && $0 < 100_000_000 }
         return marked.max()
+    }
+
+    /// BESCOM's receipt line at the foot of the slip: "<account number>#<amount>" ("1234509876#985").
+    static func receiptAmount(_ low: [String]) -> Paise? {
+        for l in low {
+            guard let r = l.range(of: #"(?<![\d.])\d{8,13} ?# ?\d{1,7}(?:\.\d{1,2})?(?![\d.])"#, options: .regularExpression),
+                  let h = l[r].firstIndex(of: "#") else { continue }
+            let num = l[l.index(after: h)..<r.upperBound].trimmingCharacters(in: .whitespaces)
+            if num.count > 1 && num.hasPrefix("0") { continue }
+            if let v = Money.parse(num), v > 0 { return v }
+        }
+        return nil
     }
 
     /// Values that may belong to the label in cell `ci` of row `i`, most likely first: later in the same cell, then
@@ -217,6 +237,8 @@ enum BillReader {
     static func money(in raw: String, markedOnly: Bool = false) -> [Paise] {
         // separators before dates: "1.23.456" would otherwise pass for a date (dates are never regrouped)
         var s = separators(raw)
+        // a rupee sign read as a digit: "₹ 2202.00" came out as "7 2202.00" on a BESCOM slip
+        s = s.replacingOccurrences(of: #"(?<![\w.,])\d\s+(?=\d[\d,]*\.\d{2}(?!\d))"#, with: "rs ", options: .regularExpression)
         for p in [datePattern1, datePattern2, datePattern3, #"\b\d{1,2}:\d{2}(:\d{2})?\b"#] {
             s = s.replacingOccurrences(of: p, with: " ", options: .regularExpression)
         }
@@ -231,9 +253,12 @@ enum BillReader {
             let num = ns.substring(with: numRange)
             let intPart = num.split(separator: ".").first.map { $0.replacingOccurrences(of: ",", with: "") } ?? ""
             if intPart.count > 7 { continue }
+            // "070.00" is a misread (the faded top of a 9), not ₹70
+            if intPart.count > 1 && intPart.hasPrefix("0") { continue }
             if !marked {
                 let before = numRange.location > 0 ? ns.substring(with: NSRange(location: numRange.location - 1, length: 1)) : ""
-                if before.rangeOfCharacter(from: .letters) != nil || before == "." || before == "/" || before == "-" { continue }
+                // "(1-2)" in "Bill Amount(1-2)" numbers the lines it adds up
+                if before.rangeOfCharacter(from: .letters) != nil || before == "." || before == "/" || before == "-" || before == "(" { continue }
             }
             let after = ns.substring(from: numRange.location + numRange.length).trimmingCharacters(in: .whitespaces)
             if after.hasPrefix("%") || after.hasPrefix("unit") || after.hasPrefix("kwh") || after.hasPrefix("kl") ||
@@ -326,12 +351,29 @@ enum BillReader {
                 for c in u where k.contains(where: { abs(c - (a - b) * $0) < 0.5 }) { return (a, b, c) }
             }
         }
+        // One reading misread by a digit ("6973" read as "5973"): the stated consumption puts it right. The present
+        // reading, the one the app keeps, is trusted first.
+        for a in p { for c in u { for f in k {
+            let b = a - c / f
+            if b >= 0, q.contains(where: { oneDigitOff($0, b) }) { return (a, b, c) }
+        } } }
+        for b in q { for c in u { for f in k {
+            let a = b + c / f
+            if p.contains(where: { oneDigitOff($0, a) }) { return (a, b, c) }
+        } } }
         // nothing to check against: the closest pair, as a month's units are far fewer than the readings themselves
         let pair = p.flatMap { a in q.filter { a > $0 }.map { (a, $0) } }.min { $0.0 - $0.1 < $1.0 - $1.1 }
         let present = pair?.0 ?? p.first, previous = pair?.1 ?? q.first
         if let c = u.first { return (present, previous, c) }
         if let a = present, let b = previous, a >= b { return (present, previous, a - b) }
         return (present, previous, candidates(low, keys: unitKeys, maxValue: 100_000, except: notUnits).first)
+    }
+
+    /// Two whole numbers written with the same number of digits that differ in exactly one of them.
+    static func oneDigitOff(_ x: Double, _ y: Double) -> Bool {
+        guard x >= 0, y >= 0, x < 1e12, y < 1e12, x == x.rounded(), y == y.rounded() else { return false }
+        let s = String(Int(x)), t = String(Int(y))
+        return s.count == t.count && zip(s, t).filter { $0 != $1 }.count == 1
     }
 
     static func firstNumber(_ raw: String) -> Double? {
