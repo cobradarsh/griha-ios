@@ -14,9 +14,11 @@ final class ZipWriter {
         guard let h = try? FileHandle(forWritingTo: url) else { return nil }
         handle = h
         let c = Calendar.india.dateComponents([.year, .month, .day, .hour, .minute, .second], from: date)
-        let time = UInt16(((c.hour ?? 0) << 11) | ((c.minute ?? 0) << 5) | ((c.second ?? 0) / 2))
-        let day = UInt16((max(0, (c.year ?? 1980) - 1980) << 9) | ((c.month ?? 1) << 5) | (c.day ?? 1))
-        stamp = (time, day)
+        let hour: Int = c.hour ?? 0, minute: Int = c.minute ?? 0, second: Int = c.second ?? 0
+        let year: Int = max(0, (c.year ?? 1980) - 1980), month: Int = c.month ?? 1, dayOfMonth: Int = c.day ?? 1
+        let time: Int = (hour << 11) | (minute << 5) | (second / 2)
+        let day: Int = (year << 9) | (month << 5) | dayOfMonth
+        stamp = (UInt16(truncatingIfNeeded: time), UInt16(truncatingIfNeeded: day))
     }
 
     func add(_ name: String, _ data: Data) {
