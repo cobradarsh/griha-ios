@@ -155,7 +155,9 @@ struct FloorView: View {
             if fm.balance > 0 {
                 GoldButton(title: "Record payment", symbol: "indianrupeesign.circle.fill") { sheet = .payment(nil) }
             } else {
-                GhostButton(title: "Record another payment", symbol: "plus") { sheet = .payment(nil) }
+                GhostButton(title: fm.payments.isEmpty ? "Record a payment" : "Record another payment", symbol: "plus") {
+                    sheet = .payment(nil)
+                }
             }
         }
     }

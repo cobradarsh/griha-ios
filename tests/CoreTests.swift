@@ -206,6 +206,10 @@ struct CoreTests {
         eq(b4.ownerCost, 164_900 + 165_000, "landlord carries the vacant floor's share")
         eq(b4.floors.first { $0.floor.id == "f1" }!.status, .vacant, "vacant status")
 
+        // a new building: nothing to pay yet, so no floor says "Due"
+        let empty = Ledger.building(GrihaData.fresh(today), dec, today: today)
+        check(empty.floors.allSatisfy { $0.status == ($0.floor.isOwner ? PayStatus.owner : .nothingDue) }, "new building: nothing due")
+
         // extra charge and discount
         var d5 = d
         d5.adjustments = [Adjustment(floorID: "f1", month: dec, label: "Plumber", amount: 80_000),
@@ -335,6 +339,27 @@ struct CoreTests {
         eq(BillReader.money(in: "rs 12,450.00 on 02/12/2026 at 10:30, 18%"), [1_245_000], "dates, times and percents skipped")
         eq(BillReader.firstDate("due on 5 Jan 27"), BillReader.make(2027, 1, 5), "two-digit year")
         eq(BillReader.firstDate("31/02/2026"), nil, "impossible date")
+
+        // the iPhone (iOS 16.5) read the sample bill's "3,240.00" as "3.240.00" (2026-12-04)
+        let phone = BillReader.read([
+            "CITY ELECTRICITY SUPPLY COMPANY", "Electricity bill (sample)", "Bill Date: 02/12/2026",
+            "Account ID | 1234509876", "Previous Reading | Present Reading | Units Consumed", "4120 | 4512 | 392",
+            "Energy Charges | Rs 2,744.00", "Fixed Charges | Rs 220.00", "Tax | Rs 276.00",
+            "Net Amount Payable | 3.240.00", "Due Date | 16-12-2026", "Pay online or at any counter. Thank you.",
+        ])
+        eq(phone.amount, 324_000, "amount read with full stops for commas")
+        eq(phone.present, 4512, "readings still read on that bill")
+        eq(BillReader.money(in: "rs.3.240.00"), [324_000], "rs. then a dotted amount")
+        eq(BillReader.money(in: "total 1.23.456.50"), [12_345_650], "Indian grouping read with full stops")
+        eq(BillReader.money(in: "total 3,240,00"), [324_000], "decimal point read as a comma")
+        eq(BillReader.money(in: "rs 3.240"), [324_000], "a full stop before three digits groups thousands")
+        eq(BillReader.money(in: "bill date 02.12.2026 amount 3.240.00"), [324_000], "dotted date still skipped")
+        eq(BillReader.separators("16.12.26 1.12.26 02.12.2026 10.30"), "16.12.26 1.12.26 02.12.2026 10.30", "dates never regrouped")
+        eq(BillReader.money(in: "rs 1,00,000 and rs 2,744.00"), [10_000_000, 274_400], "correct amounts unchanged")
+        eq(BillReader.separators("2026.12.02 v1.2.3 192.168.1.1 4512.000 0.500 12.5"),
+           "2026.12.02 v1.2.3 192.168.1.1 4512.000 0.500 12.5", "dates, versions, addresses, long decimals, 0. left alone")
+        eq(BillReader.firstNumber("4.512"), 4.512, "a reading keeps a lone full stop")
+        eq(BillReader.firstNumber("4.512.00"), 4512, "a reading whose comma was read as a full stop")
     }
 
     static func rowTests() {

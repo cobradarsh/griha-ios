@@ -157,7 +157,8 @@ enum BillReader {
 
     /// Amounts in a piece of text, in paise. Dates, times, percentages, unit counts and long reference numbers are skipped.
     static func money(in raw: String, markedOnly: Bool = false) -> [Paise] {
-        var s = raw
+        // separators before dates: "1.23.456" would otherwise pass for a date (dates are never regrouped)
+        var s = separators(raw)
         for p in [datePattern1, datePattern2, datePattern3, #"\b\d{1,2}:\d{2}(:\d{2})?\b"#] {
             s = s.replacingOccurrences(of: p, with: " ", options: .regularExpression)
         }
@@ -182,6 +183,38 @@ enum BillReader {
             if let v = Money.parse(num) { out.append(v) }
         }
         return out
+    }
+
+    /// OCR often swaps a comma and a full stop: the iPhone read "3,240.00" as "3.240.00". Such numbers are rewritten
+    /// as "3,240.00": the last separator is the decimal point when one or two digits follow it, and every other one
+    /// groups digits. Numbers that fit neither Indian nor Western grouping (dates, versions, addresses) and numbers
+    /// starting "0." are left alone. With `loneDot` false, "4.512" stays a decimal (a meter reading).
+    static func separators(_ s: String, loneDot: Bool = true) -> String {
+        guard let re = try? NSRegularExpression(pattern: #"(?<![\d,])(?<!\d\.)\d+(?:[.,]\d+)+"#) else { return s }
+        var out = s
+        // last match first, so the ranges of the earlier ones stay valid
+        for m in re.matches(in: s, range: NSRange(location: 0, length: (s as NSString).length)).reversed() {
+            guard let r = Range(m.range, in: out), let fixed = regroup(String(out[r]), loneDot: loneDot) else { continue }
+            out.replaceSubrange(r, with: fixed)
+        }
+        return out
+    }
+
+    private static func regroup(_ t: String, loneDot: Bool) -> String? {
+        var groups = t.split(whereSeparator: { $0 == "." || $0 == "," }).map(String.init)
+        guard groups.count >= 2, let last = groups.last else { return nil }
+        var decimals = ""
+        if last.count <= 2 {
+            decimals = "." + groups.removeLast()
+        } else if last.count != 3 || (!loneDot && groups.count == 2 && !t.contains(",")) {
+            return nil
+        }
+        if groups.count > 1 {
+            guard let first = groups.first, (1...3).contains(first.count), !first.hasPrefix("0"),
+                  groups.last?.count == 3,
+                  groups.dropFirst().dropLast().allSatisfy({ $0.count == 2 || $0.count == 3 }) else { return nil }
+        }
+        return groups.joined(separator: ",") + decimals
     }
 
     private static func hasWords(_ s: String) -> Bool {
@@ -212,7 +245,7 @@ enum BillReader {
     }
 
     static func firstNumber(_ raw: String) -> Double? {
-        var s = raw
+        var s = separators(raw, loneDot: false)
         for p in [datePattern1, datePattern2, datePattern3] { s = s.replacingOccurrences(of: p, with: " ", options: .regularExpression) }
         guard let r = s.range(of: #"\d{1,3}(,\d{2,3})+(\.\d+)?|\d+(\.\d+)?"#, options: .regularExpression) else { return nil }
         return Money.number(String(s[r]))

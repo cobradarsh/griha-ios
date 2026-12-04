@@ -8,7 +8,7 @@ import Foundation
 // - A shared bill comes from the bills added for that month; with none, the fixed monthly amount in Setup is used.
 
 enum PayStatus: Hashable {
-    case paid, partial, due, overdue, vacant, owner, notTracked
+    case paid, partial, due, overdue, vacant, owner, notTracked, nothingDue
 }
 
 struct Line: Identifiable, Hashable {
@@ -223,9 +223,9 @@ enum Ledger {
         let f = fm.floor
         if f.isOwner { return .owner }
         if f.vacant { return .vacant }
-        if fm.total > 0 && fm.received >= fm.total { return .paid }
+        if fm.total <= 0 { return fm.received > 0 ? .paid : .nothingDue }   // no rent set yet, or discounts cover it
+        if fm.received >= fm.total { return .paid }
         if fm.received > 0 { return .partial }
-        if fm.total <= 0 { return .due }
         let now = Month(date: today)
         if fm.month < now { return .overdue }
         if fm.month == now && Calendar.india.component(.day, from: today) > f.dueDay { return .overdue }

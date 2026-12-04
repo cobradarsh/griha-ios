@@ -106,6 +106,7 @@ extension PayStatus {
         case .vacant: return "Vacant"
         case .owner: return "You"
         case .notTracked: return "Not tracked"
+        case .nothingDue: return "Nothing due"
         }
     }
 
@@ -118,6 +119,7 @@ extension PayStatus {
         case .vacant: return Theme.faint
         case .owner: return Theme.gold
         case .notTracked: return Theme.faint
+        case .nothingDue: return Theme.faint
         }
     }
 
@@ -130,6 +132,7 @@ extension PayStatus {
         case .vacant: return "moon.fill"
         case .owner: return "house.fill"
         case .notTracked: return "minus.circle"
+        case .nothingDue: return "checkmark.circle"
         }
     }
 }
