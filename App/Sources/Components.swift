@@ -338,7 +338,19 @@ struct KeyboardDone: ViewModifier {
     }
 }
 
+/// The bottom of a screen, for the simulator screenshots: GRIHA_SCROLL=end scrolls there once the screen shows.
+struct ShotsEnd: View {
+    var body: some View { Color.clear.frame(height: 1).id("griha-end") }
+}
+
 extension View {
+    func shotsScroll(_ proxy: ScrollViewProxy) -> some View {
+        onAppear {
+            guard ProcessInfo.processInfo.environment["GRIHA_SCROLL"] == "end" else { return }
+            DispatchQueue.main.asyncAfter(deadline: .now() + 0.8) { proxy.scrollTo("griha-end", anchor: .bottom) }
+        }
+    }
+
     func keyboardDone() -> some View { modifier(KeyboardDone()) }
 
     func screen() -> some View {

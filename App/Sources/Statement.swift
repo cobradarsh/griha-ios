@@ -19,7 +19,8 @@ enum Statement {
             s += "\nDue by \(Dates.medium(fm.month.date(day: fm.floor.dueDay)))"
         }
         if fm.shared != 0 {
-            s += "\n\nShared bills are split equally between \(sharing) floors."
+            s += "\n\nShared bills are split equally between \(sharing) floors"
+            s += (fm.lines.contains { $0.detail.hasSuffix(", rounded") }) ? ", rounded to the rupee." : "."
         }
         return s
     }
@@ -165,7 +166,8 @@ enum Statement {
         }
         var foot: [String] = []
         if fm.shared != 0 {
-            foot.append("Shared bills (water, common electricity, Wi-Fi, garbage, maintenance) are split equally between \(sharing) floors.")
+            foot.append("Shared bills (water, common electricity, Wi-Fi, garbage, maintenance) are split equally between \(sharing) floors"
+                        + ((fm.lines.contains { $0.detail.hasSuffix(", rounded") }) ? ", rounded to the rupee." : "."))
         }
         if !fm.electricityBilled && f.collects { foot.append("This month's electricity bill has not come yet; it will be added when it does.") }
         if hasBills { foot.append("Copies of this month's bills follow.") }

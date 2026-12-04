@@ -167,12 +167,13 @@ struct FloorEditor: View {
                     FloorBadge(floor: f, size: 56)
                     VStack(alignment: .leading, spacing: 2) {
                         Text(f.title).font(Theme.num(22, .bold)).foregroundStyle(Theme.text)
-                        Stepper(value: $f.bhk, in: 1...6) {
-                            Text("\(f.bhk)BHK").font(.system(size: 15)).foregroundStyle(Theme.dim)
-                        }
+                        Text(f.isOwner ? "\(f.kind) · your home" : f.kind).font(.system(size: 15)).foregroundStyle(Theme.dim)
                     }
                 }
                 Card {
+                    Stepper(value: $f.bhk, in: 1...6) {
+                        Text("Size · \(f.bhk)BHK").foregroundStyle(Theme.text)
+                    }
                     Toggle("You live here", isOn: $f.isOwner).tint(Theme.gold).foregroundStyle(Theme.text)
                     if !f.isOwner {
                         Toggle("Vacant", isOn: $f.vacant).tint(Theme.gold).foregroundStyle(Theme.text)
@@ -274,7 +275,7 @@ struct FixedChargeEditor: View {
                 AmountField(title: "Fixed amount every month", text: $amount)
                 Text("Starting from").font(.system(size: 13, weight: .medium)).foregroundStyle(Theme.dim)
                 MonthSwitcher(month: $from, compact: true)
-                Text("Used for any month without a \(category.title.lowercased()) bill, split equally between \(Ledger.sharingFloors(store.data).count) floors. Leave it empty to use bills only.")
+                Text("Used for any month without a \(category == .wifi ? category.title : category.title.lowercased()) bill, split equally between \(Ledger.sharingFloors(store.data).count) floors. Leave it empty to use bills only.")
                     .font(.system(size: 13)).foregroundStyle(Theme.faint)
                 GoldButton(title: "Save", symbol: "checkmark") {
                     store.setFixed(category, Money.parse(amount) ?? 0, from: from)

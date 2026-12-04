@@ -38,6 +38,10 @@ struct FloorView: View {
 
     @ViewBuilder
     private func content(_ fm: FloorMonth) -> some View {
+        ScrollViewReader { proxy in content(fm, proxy) }
+    }
+
+    private func content(_ fm: FloorMonth, _ proxy: ScrollViewProxy) -> some View {
         ScrollView {
             VStack(spacing: 16) {
                 FloorHeader(fm: fm)
@@ -57,10 +61,12 @@ struct FloorView: View {
                     billsStrip(fm)
                     notes(fm)
                 }
+                ShotsEnd()
             }
             .padding(16)
             .padding(.bottom, 30)
         }
+        .shotsScroll(proxy)
     }
 
     private func earlierCard(_ fm: FloorMonth) -> some View {

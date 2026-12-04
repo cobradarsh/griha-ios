@@ -88,6 +88,7 @@ struct YearView: View {
     private func tile(_ title: String, _ v: Paise, _ symbol: String, _ c: Color) -> some View {
         VStack(alignment: .leading, spacing: 8) {
             Image(systemName: symbol).font(.system(size: 22)).symbolRenderingMode(.hierarchical).foregroundStyle(c)
+                .frame(height: 28)
             Text(title).font(.system(size: 12)).foregroundStyle(Theme.faint)
             Text(Money.format(v)).font(Theme.num(19, .bold)).monospacedDigit().foregroundStyle(Theme.text)
                 .lineLimit(1).minimumScaleFactor(0.6)

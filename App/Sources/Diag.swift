@@ -45,10 +45,22 @@ enum SampleBill {
     }
 
     /// The paper photographed at an angle on a dark table; returns the photo and where its corners really are.
+    /// The corners come from a pinhole camera (focal length 0.8 × the long side, looking through the middle)
+    /// over an A4 page tilted 18° away at the top and turned 8°, so the page's real shape can be recovered.
     static func photo() -> (image: UIImage, truth: Quad) {
         let W: CGFloat = 1500, H: CGFloat = 2000
-        let truth = Quad(tl: CGPoint(x: 230, y: 260), tr: CGPoint(x: 1270, y: 330),
-                         br: CGPoint(x: 1210, y: 1760), bl: CGPoint(x: 280, y: 1700))
+        let f = 0.8 * Double(H), cx = Double(W) / 2, cy = Double(H) / 2
+        let pw = 0.210, ph = 0.297, dist = 0.43
+        let ax = 18.0 * Double.pi / 180, ay = 8.0 * Double.pi / 180
+        func project(_ x: Double, _ y: Double) -> CGPoint {
+            let y1 = y * cos(ax), z1 = -y * sin(ax)                  // tilt: the top edge farther away
+            let x2 = x * cos(ay) + z1 * sin(ay)                      // turn
+            let z2 = -x * sin(ay) + z1 * cos(ay)
+            let z = dist + z2
+            return CGPoint(x: cx + f * x2 / z, y: cy + f * y1 / z)
+        }
+        let truth = Quad(tl: project(-pw / 2, -ph / 2), tr: project(pw / 2, -ph / 2),
+                         br: project(pw / 2, ph / 2), bl: project(-pw / 2, ph / 2))
         let fmt = UIGraphicsImageRendererFormat()
         fmt.scale = 1
         fmt.opaque = true
@@ -132,8 +144,11 @@ enum Diag {
 
             // 3. flatten it and read it
             let flat = EdgeDetector.crop(photo, quad: found?.quad ?? truth, filter: .clean)
-            check(abs(flat.size.width / flat.size.height - 1240.0 / 1754.0) < 0.06,
-                  "flattened page \(Int(flat.size.width))x\(Int(flat.size.height)) has A4 proportions")
+            let shape = (found?.quad ?? truth).pageShape(in: photo.size)
+            let ratio = flat.size.width / flat.size.height
+            check(abs(ratio - 1240.0 / 1754.0) < 0.03,
+                  "flattened page \(Int(flat.size.width))x\(Int(flat.size.height)) (\(String(format: "%.3f", ratio)), A4 is 0.707) "
+                  + "shaped \(shape.perspective ? "from the perspective" : "from the sides") (the sides alone say \(String(format: "%.3f", shape.sides)))")
             if let jpg = flat.jpegData(compressionQuality: 0.8) { try? jpg.write(to: caches.appendingPathComponent("selftest-flat.jpg")) }
             let t1 = Date()
             let (g, rows) = TextReader.read([flat], meters: ["f3": "1234509876"])

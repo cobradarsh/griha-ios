@@ -44,8 +44,20 @@ struct SharedLine: Identifiable, Hashable {
     var billCount: Int
     var fromFixed: Bool
     var shares: [String: Paise]     // floor id -> share
+    var each: Paise                 // a tenant's share (whole rupees when the landlord's floor shares)
+    var owner: String? = nil        // the landlord's floor, which takes what rounding leaves over
     var id: String { category.rawValue }
-    var each: Paise { shares.values.max() ?? 0 }
+    /// True when the tenants' shares had to be rounded to whole rupees.
+    var rounded: Bool { owner.map { shares[$0] != nil && shares[$0] != each } ?? false }
+
+    /// How a floor's share came about, for the bill breakdown.
+    func detail(for floorID: String) -> String {
+        let n = shares.count
+        if rounded, floorID == owner {
+            return "\(Money.format(total)) less \(n - 1) × \(Money.format(each))"
+        }
+        return "\(Money.format(total)) ÷ \(n)" + (rounded ? ", rounded" : "")
+    }
 }
 
 struct FloorMonth: Identifiable, Hashable {
@@ -96,18 +108,22 @@ struct YearRow: Identifiable, Hashable {
 }
 
 enum Ledger {
-    /// Equal split in paise; the paise left over go to `first` (the landlord) and then in order,
-    /// so the shares always add up to the bill exactly.
-    static func split(_ total: Paise, among ids: [String], first: String?) -> [String: Paise] {
+    /// Equal split. When the landlord's floor (`owner`) shares, every other floor's share is rounded to whole
+    /// rupees (nobody is asked for paise) and the landlord's floor takes what is left, so the shares still add up
+    /// to the bill exactly. Without it, the paise are split as evenly as they go.
+    static func split(_ total: Paise, among ids: [String], owner: String?) -> [String: Paise] {
         guard !ids.isEmpty else { return [:] }
         let n = ids.count
+        if let o = owner, ids.contains(o), n > 1 {
+            let each = wholeRupees(Double(total) / Double(n))
+            var out: [String: Paise] = [:]
+            for id in ids where id != o { out[id] = each }
+            out[o] = total - each * (n - 1)
+            return out
+        }
         let base = total / n
         var rem = total - base * n
-        var order = ids
-        if let f = first, let i = order.firstIndex(of: f) {
-            order.remove(at: i)
-            order.insert(f, at: 0)
-        }
+        let order = ids
         var out: [String: Paise] = [:]
         for id in order {
             var v = base
@@ -115,6 +131,11 @@ enum Ledger {
             out[id] = v
         }
         return out
+    }
+
+    /// Paise rounded to the nearest whole rupee (halves away from zero).
+    static func wholeRupees(_ paise: Double) -> Paise {
+        Paise((paise / 100).rounded(.toNearestOrAwayFromZero)) * 100
     }
 
     static func sharingFloors(_ d: GrihaData) -> [Floor] {
@@ -138,8 +159,10 @@ enum Ledger {
                 if f != 0 { total = f; fromFixed = true }
             }
             if c == .other && bills.isEmpty { continue }
+            let shares = split(total, among: ids, owner: owner)
+            let tenant = ids.first { $0 != owner }.flatMap { shares[$0] }
             out.append(SharedLine(category: c, total: total, billCount: bills.count, fromFixed: fromFixed,
-                                  shares: split(total, among: ids, first: owner)))
+                                  shares: shares, each: tenant ?? (shares.values.max() ?? 0), owner: owner))
         }
         return out
     }
@@ -174,7 +197,7 @@ enum Ledger {
         for s in sh where s.total != 0 {
             guard let share = s.shares[f.id] else { continue }
             lines.append(Line(id: "sh-" + s.category.rawValue, kind: .shared(s.category), label: s.category.title,
-                              detail: "\(Money.format(s.total)) ÷ \(s.shares.count)", amount: share))
+                              detail: s.detail(for: f.id), amount: share))
         }
         for b in d.bills where b.floorID == f.id && b.category != .electricity && b.month == m && b.charge {
             lines.append(Line(id: "b-" + b.id, kind: .bill(b.category), label: b.displayTitle,

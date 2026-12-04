@@ -75,15 +75,24 @@ struct CoreTests {
 
     static func splitTests() {
         let ids = ["g", "f1", "f2", "f3"]
-        let s1 = Ledger.split(240_000, among: ids, first: "f2")
+        let s1 = Ledger.split(240_000, among: ids, owner: "f2")
         check(s1.values.allSatisfy { $0 == 60_000 }, "₹2,400 splits into four ₹600 shares")
-        let s2 = Ledger.split(100_001, among: ids, first: "f2")
-        eq(s2["f2"], 25_001, "the landlord takes the odd paisa")
-        eq(s2["g"], 25_000, "tenant share")
-        eq(s2.values.reduce(0, +), 100_001, "odd split adds up")
-        let s3 = Ledger.split(-10, among: ids, first: "f2")
-        eq(s3.values.reduce(0, +), -10, "refund split adds up")
-        eq(Ledger.split(500, among: [], first: nil).count, 0, "nobody to split with")
+        let s2 = Ledger.split(119_900, among: ids, owner: "f2")
+        eq(s2["g"], 30_000, "tenants pay whole rupees: ₹1,199 ÷ 4 -> ₹300")
+        eq(s2["f2"], 29_900, "the landlord's floor takes the rounding")
+        eq(s2.values.reduce(0, +), 119_900, "rounded split adds up")
+        let s3 = Ledger.split(64_250, among: ids, owner: "f2")
+        eq(s3["f3"], 16_100, "₹642.50 ÷ 4 -> ₹161")
+        eq(s3["f2"], 15_950, "landlord ₹159.50")
+        eq(s3.values.reduce(0, +), 64_250, "paise bill split adds up")
+        let s4 = Ledger.split(-10, among: ids, owner: "f2")
+        eq(s4.values.reduce(0, +), -10, "refund split adds up")
+        let s5 = Ledger.split(100_001, among: ids, owner: nil)
+        eq(s5["g"], 25_001, "without the landlord's floor the odd paisa goes in order")
+        eq(s5.values.reduce(0, +), 100_001, "paise split adds up")
+        eq(Ledger.split(500, among: [], owner: nil).count, 0, "nobody to split with")
+        eq(Ledger.wholeRupees(16_062.5), 16_100, "round half up")
+        eq(Ledger.wholeRupees(-16_062.5), -16_100, "round half away from zero")
     }
 
     // A synthetic building like the user's: Ground 1BHK, 1st-3rd 2BHK, landlord on the 2nd.
@@ -109,7 +118,7 @@ struct CoreTests {
             Bill(category: .other, month: dec, amount: 50_000, charge: false),
         ]
         d.payments = [
-            Payment(floorID: "f3", month: dec, amount: 2_888_975, date: dec.date(day: 3)),
+            Payment(floorID: "f3", month: dec, amount: 2_889_000, date: dec.date(day: 3)),
             Payment(floorID: "g", month: dec, amount: 500_000, date: dec.date(day: 4), mode: .cash),
         ]
         d.readings = [Reading(floorID: "f3", month: dec, value: 4512)]
@@ -124,32 +133,37 @@ struct CoreTests {
         let f3 = b.floors.first { $0.floor.id == "f3" }!
         eq(f3.rent, 2_400_000, "3rd rent")
         eq(f3.electricity, 324_000, "3rd pays its electricity bill")
-        eq(f3.shared, 60_000 + 29_975 + 75_000, "3rd shares water, Wi-Fi (fixed) and maintenance")
-        eq(f3.total, 2_888_975, "3rd total")
+        eq(f3.shared, 60_000 + 30_000 + 75_000, "3rd shares water, Wi-Fi (fixed, ₹1,199 ÷ 4 rounded) and maintenance")
+        eq(f3.total, 2_889_000, "3rd total")
         eq(f3.status, .paid, "3rd paid")
         let g = b.floors.first { $0.floor.id == "g" }!
-        eq(g.total, 1_786_025, "ground total")
+        eq(g.total, 1_786_050, "ground total")
         eq(g.status, .partial, "ground part paid")
-        eq(g.balance, 1_286_025, "ground balance")
+        eq(g.balance, 1_286_050, "ground balance")
         let f1 = b.floors.first { $0.floor.id == "f1" }!
-        eq(f1.total, 2_364_975, "1st total without an electricity bill")
+        eq(f1.total, 2_365_000, "1st total without an electricity bill")
         check(!f1.electricityBilled, "1st has no electricity bill yet")
         eq(f1.status, .overdue, "1st overdue after the 5th")
         let f2 = b.floors.first { $0.floor.id == "f2" }!
         eq(f2.status, .owner, "2nd is the landlord's")
         eq(f2.rent, 0, "no rent on the landlord's floor")
-        eq(f2.total, 164_975, "landlord's own share")
-        eq(b.toCollect, 7_039_975, "to collect")
-        eq(b.received, 3_388_975, "received")
-        eq(b.pending, 3_651_000, "pending")
+        eq(f2.total, 164_900, "landlord's own share")
+        eq(b.toCollect, 7_040_050, "to collect")
+        eq(b.received, 3_389_000, "received")
+        eq(b.pending, 3_651_050, "pending")
         eq(b.outgoing, 324_000 + 121_050 + 240_000 + 300_000 + 50_000 + 119_900, "everything paid out, record-only bill and fixed Wi-Fi included")
-        eq(b.ownerCost, 164_975, "landlord cost")
+        eq(b.ownerCost, 164_900, "landlord cost")
         // everything charged is either collected or the landlord's own share
         let charged = 324_000 + 121_050 + 240_000 + 300_000 + 119_900
         eq(b.toCollect + b.ownerCost, 6_100_000 + charged, "rents + charged bills add up exactly")
         let water = b.shared.first { $0.category == .water }!
         eq(water.each, 60_000, "water each")
         eq(water.billCount, 1, "water from one bill")
+        let wifiLine3 = f3.lines.first { $0.id == "sh-wifi" }!
+        eq(wifiLine3.detail, "₹1,199 ÷ 4, rounded", "tenant's Wi-Fi line says it was rounded")
+        let wifiLine2 = f2.lines.first { $0.id == "sh-wifi" }!
+        eq(wifiLine2.detail, "₹1,199 less 3 × ₹300", "landlord's Wi-Fi line shows the rest")
+        eq(f3.lines.first { $0.id == "sh-water" }!.detail, "₹2,400 ÷ 4", "exact split has no note")
         let wifi = b.shared.first { $0.category == .wifi }!
         check(wifi.fromFixed && wifi.total == 119_900, "Wi-Fi from the fixed monthly amount")
         let garbage = b.shared.first { $0.category == .garbage }!
@@ -166,9 +180,9 @@ struct CoreTests {
 
         // unpaid months carry into the next month's view
         let gJan = Ledger.floorMonth(d, d.floor("g")!, jan, today: today)
-        eq(gJan.earlierDue, 1_286_025, "ground's December balance shows in January")
+        eq(gJan.earlierDue, 1_286_050, "ground's December balance shows in January")
         let f1Jan = Ledger.floorMonth(d, d.floor("f1")!, jan, today: today)
-        eq(f1Jan.earlierDue, 2_364_975, "1st's unpaid December shows in January")
+        eq(f1Jan.earlierDue, 2_365_000, "1st's unpaid December shows in January")
 
         // months before tracking began
         let nov = Ledger.floorMonth(d, d.floor("f3")!, dec.previous, today: today)
@@ -188,8 +202,8 @@ struct CoreTests {
         let i1 = d4.floors.firstIndex { $0.id == "f1" }!
         d4.floors[i1].vacant = true
         let b4 = Ledger.building(d4, dec, today: today)
-        eq(b4.toCollect, 2_888_975 + 1_786_025, "vacant floor not collected")
-        eq(b4.ownerCost, 164_975 + 164_975, "landlord carries the vacant floor's share")
+        eq(b4.toCollect, 2_889_000 + 1_786_050, "vacant floor not collected")
+        eq(b4.ownerCost, 164_900 + 165_000, "landlord carries the vacant floor's share")
         eq(b4.floors.first { $0.floor.id == "f1" }!.status, .vacant, "vacant status")
 
         // extra charge and discount
@@ -197,7 +211,7 @@ struct CoreTests {
         d5.adjustments = [Adjustment(floorID: "f1", month: dec, label: "Plumber", amount: 80_000),
                           Adjustment(floorID: "f1", month: dec, amount: -20_000)]
         let f1b = Ledger.floorMonth(d5, d5.floor("f1")!, dec, today: today)
-        eq(f1b.total, 2_364_975 + 60_000, "adjustments counted")
+        eq(f1b.total, 2_365_000 + 60_000, "adjustments counted")
         eq(f1b.extras, 60_000, "extras")
         check(f1b.lines.contains { $0.label == "Discount" && $0.amount == -20_000 }, "unnamed discount labelled")
 

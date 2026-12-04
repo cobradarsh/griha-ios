@@ -73,6 +73,41 @@ struct Quad: Equatable {
         let diag = Double(hypot(size.width, size.height))
         return zip(points, other.points).map { Double(hypot($0.x - $1.x, $0.y - $1.y)) / diag }.max() ?? 1
     }
+
+    /// Width ÷ height of the real page. From the perspective of the corners when they fit a camera looking
+    /// through the photo's centre (Zhang & He, "Whiteboard scanning and image enhancement", 2007); otherwise
+    /// (a cropped photo, a page seen nearly straight on) from the average side lengths.
+    func pageAspect(in size: CGSize) -> CGFloat { pageShape(in: size).aspect }
+
+    /// The page's width ÷ height, whether the perspective gave it, and what the side lengths alone say.
+    func pageShape(in size: CGSize) -> (aspect: CGFloat, perspective: Bool, sides: CGFloat) {
+        let w = (hypot(tr.x - tl.x, tr.y - tl.y) + hypot(br.x - bl.x, br.y - bl.y)) / 2
+        let h = (hypot(bl.x - tl.x, bl.y - tl.y) + hypot(br.x - tr.x, br.y - tr.y)) / 2
+        let sides = h > 0 ? w / h : 1
+        let cx = Double(size.width) / 2, cy = Double(size.height) / 2
+        func v(_ p: CGPoint) -> SIMD3<Double> { SIMD3(Double(p.x) - cx, Double(p.y) - cy, 1) }
+        func cross(_ a: SIMD3<Double>, _ b: SIMD3<Double>) -> SIMD3<Double> {
+            SIMD3(a.y * b.z - a.z * b.y, a.z * b.x - a.x * b.z, a.x * b.y - a.y * b.x)
+        }
+        func dot(_ a: SIMD3<Double>, _ b: SIMD3<Double>) -> Double { (a * b).sum() }
+        let m1 = v(tl), m2 = v(tr), m3 = v(bl), m4 = v(br)
+        let d2 = dot(cross(m2, m4), m3), d3 = dot(cross(m3, m4), m2)
+        guard abs(d2) > 1e-9, abs(d3) > 1e-9 else { return (sides, false, sides) }
+        let k2 = dot(cross(m1, m4), m3) / d2
+        let k3 = dot(cross(m1, m4), m2) / d3
+        let n2 = k2 * m2 - m1, n3 = k3 * m3 - m1
+        guard abs(n2.z * n3.z) > 1e-12 else { return (sides, false, sides) }
+        let f2 = -(n2.x * n3.x + n2.y * n3.y) / (n2.z * n3.z)
+        let longest = Double(max(size.width, size.height))
+        // A phone camera's focal length is about 0.7 to 2 times the photo's long side (main lens to 3x zoom).
+        guard f2.isFinite, f2 > 0, sqrt(f2) > 0.4 * longest, sqrt(f2) < 4 * longest else { return (sides, false, sides) }
+        let ww = n2.x * n2.x + n2.y * n2.y + f2 * n2.z * n2.z
+        let hh = n3.x * n3.x + n3.y * n3.y + f2 * n3.z * n3.z
+        guard ww > 0, hh > 0 else { return (sides, false, sides) }
+        let a = CGFloat(sqrt(ww / hh))
+        // Trust it only when it stays near what the sides say; a wild answer means the corners were off.
+        return (a > sides * 0.6 && a < sides * 1.6) ? (a, true, sides) : (sides, false, sides)
+    }
 }
 
 enum ScanFilter: String, CaseIterable, Identifiable {
@@ -145,9 +180,20 @@ enum EdgeDetector {
             "inputTopLeft": v(q.tl), "inputTopRight": v(q.tr),
             "inputBottomRight": v(q.br), "inputBottomLeft": v(q.bl),
         ])
-        out = look(filter, out)
-        let extent = out.extent.integral
-        guard extent.width > 4, extent.height > 4, let res = context.createCGImage(out, from: extent) else { return image }
+        // The correction gets the page flat but not its proportions: stretch one side to the page's real shape.
+        let e0 = out.extent
+        guard e0.width > 4, e0.height > 4 else { return image }
+        let aspect = q.pageAspect(in: CGSize(width: cg.width, height: cg.height))
+        let now = e0.width / e0.height
+        let sx: CGFloat = now < aspect ? aspect / now : 1
+        let sy: CGFloat = now < aspect ? 1 : now / aspect
+        let move = CGAffineTransform(translationX: -e0.minX, y: -e0.minY)
+        out = out.transformed(by: move.concatenating(CGAffineTransform(scaleX: sx, y: sy)))
+        // A hair inside the edges, so a corner set a little wide leaves no strip of table.
+        let e1 = out.extent
+        let keep = e1.insetBy(dx: e1.width * 0.006, dy: e1.height * 0.006).integral
+        out = look(filter, out).cropped(to: keep)
+        guard keep.width > 4, keep.height > 4, let res = context.createCGImage(out, from: keep) else { return image }
         return ImageTools.normalized(UIImage(cgImage: res), maxSide: 2600)
     }
 

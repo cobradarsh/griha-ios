@@ -5,16 +5,20 @@ struct BuildingView: View {
 
     var body: some View {
         NavigationStack(path: $store.homePath) {
-            ScrollView {
-                let b = store.building(store.month)
-                VStack(spacing: 18) {
-                    MonthSwitcher(month: $store.month)
-                    HeroCard(b: b)
-                    BuildingStack(b: b)
-                    SharedCard(b: b)
+            ScrollViewReader { proxy in
+                ScrollView {
+                    let b = store.building(store.month)
+                    VStack(spacing: 18) {
+                        MonthSwitcher(month: $store.month)
+                        HeroCard(b: b)
+                        BuildingStack(b: b)
+                        SharedCard(b: b)
+                        ShotsEnd()
+                    }
+                    .padding(.horizontal, 16)
+                    .padding(.bottom, 30)
                 }
-                .padding(.horizontal, 16)
-                .padding(.bottom, 30)
+                .shotsScroll(proxy)
             }
             .screen()
             .navigationTitle(store.data.settings.buildingName.isEmpty ? "Griha" : store.data.settings.buildingName)
@@ -147,7 +151,7 @@ struct FloorCard: View {
     private var subtitle: String {
         let f = fm.floor
         if fm.status == .notTracked { return "Before tracking began" }
-        if f.isOwner { return "Your home · your share of bills" }
+        if f.isOwner { return "Your home" }
         if f.vacant { return "Vacant · its share is yours" }
         if f.tenant.isEmpty { return "Add the tenant in Setup" }
         return f.tenant
@@ -228,10 +232,15 @@ private struct SharedCard: View {
             }
             Hairline()
             HStack {
-                Text("Each floor's share").font(.system(size: 14)).foregroundStyle(Theme.dim)
+                Text("A rented floor's share").font(.system(size: 14)).foregroundStyle(Theme.dim)
                 Spacer()
                 Text(Money.format(b.shared.reduce(0) { $0 + $1.each }))
                     .font(Theme.num(16)).monospacedDigit().foregroundStyle(Theme.text)
+            }
+            if b.shared.contains(where: { $0.rounded }) {
+                Text("Tenants' shares are rounded to whole rupees; your floor's share takes the difference.")
+                    .font(.system(size: 12)).foregroundStyle(Theme.faint)
+                    .fixedSize(horizontal: false, vertical: true)
             }
         }
     }

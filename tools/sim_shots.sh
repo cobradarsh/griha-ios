@@ -58,6 +58,8 @@ cp "$CONT/Library/Caches/statement-p2.png" shots/ 2>/dev/null || true
 cat shots/griha-selftest.log 2>/dev/null || true
 
 # Relaunch fresh onto each screen (atomic relaunch, so the environment is read again each time).
+# A shot under 120 kB is the black launch screen; over 2.5 MB it is the colourful Home Screen (the app was still
+# opening, or it crashed): both are taken again.
 shoot () { # name wait KEY=VALUE...
     local name=$1 wait=$2; shift 2
     local vars=(SIMCTL_CHILD_GRIHA_DEMO=1)
@@ -68,12 +70,13 @@ shoot () { # name wait KEY=VALUE...
         xcrun simctl io "$UDID" screenshot "shots/$name.png" >/dev/null 2>&1 || true
         sz=$(stat -f%z "shots/$name.png" 2>/dev/null || echo 0)
         echo "   $name try $i: ${sz} bytes"
-        [ "$sz" -gt 120000 ] && break
+        [ "$sz" -gt 120000 ] && [ "$sz" -lt 2500000 ] && break
+        [ "$sz" -ge 2500000 ] && echo "   $name: Home Screen showing, the app is not up (still opening, or crashed)"
     done
 }
-shoot 01-building     4 GRIHA_TAB=building
-shoot 02-floor-3rd    4 GRIHA_SHEET=floor:f3
-shoot 03-floor-1st    4 GRIHA_SHEET=floor:f1
+shoot 01-building     5 GRIHA_TAB=building
+shoot 02-floor-3rd    5 GRIHA_SHEET=floor:f3
+shoot 03-floor-1st    5 GRIHA_SHEET=floor:f1
 shoot 04-floor-yours  4 GRIHA_SHEET=floor:f2
 shoot 05-water        4 GRIHA_SHEET=category:water
 shoot 06-year         4 GRIHA_SHEET=year
@@ -86,4 +89,16 @@ shoot 12-note         4 GRIHA_SHEET=note
 shoot 13-setup        4 GRIHA_TAB=setup
 shoot 14-floor-setup  4 GRIHA_SHEET=flooreditor:f3
 shoot 15-fixed        4 GRIHA_SHEET=fixed
+shoot 16-building-end 5 GRIHA_TAB=building GRIHA_SCROLL=end
+shoot 17-floor-1st-end 5 GRIHA_SHEET=floor:f1 GRIHA_SCROLL=end
 ls -la shots
+
+echo "== crash reports"
+found=0
+for r in "$HOME"/Library/Logs/DiagnosticReports/Griha*; do
+    [ -e "$r" ] || continue
+    found=1
+    echo "--- $r"
+    head -c 6000 "$r"; echo
+done
+[ $found -eq 1 ] || echo "none"
