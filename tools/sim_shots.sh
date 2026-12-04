@@ -83,7 +83,7 @@ shoot 06-year         4 GRIHA_SHEET=year
 shoot 07-bills        4 GRIHA_TAB=bills
 shoot 08-bill         4 GRIHA_SHEET=bill
 shoot 09-crop         7 GRIHA_SHEET=crop
-shoot 10-editor       9 GRIHA_SHEET=editor
+shoot 10-editor      40 GRIHA_SHEET=editor     # OCR takes ~25 s in the simulator
 shoot 11-notes        4 GRIHA_TAB=notes
 shoot 12-note         4 GRIHA_SHEET=note
 shoot 13-setup        4 GRIHA_TAB=setup
@@ -91,6 +91,7 @@ shoot 14-floor-setup  4 GRIHA_SHEET=flooreditor:f3
 shoot 15-fixed        4 GRIHA_SHEET=fixed
 shoot 16-building-end 5 GRIHA_TAB=building GRIHA_SCROLL=end
 shoot 17-floor-1st-end 5 GRIHA_SHEET=floor:f1 GRIHA_SCROLL=end
+shoot 18-first-run   5 GRIHA_DEMO=0 GRIHA_TAB=building      # an empty building, as on a new install
 ls -la shots
 
 echo "== crash reports"

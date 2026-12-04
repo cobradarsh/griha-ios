@@ -301,6 +301,7 @@ private struct MeterCard: View {
             Text(title).font(.system(size: 11)).foregroundStyle(Theme.faint)
             Text(value).font(Theme.num(strong ? 20 : 17, strong ? .bold : .semibold)).monospacedDigit()
                 .foregroundStyle(strong ? Theme.gold : Theme.text)
+                .frame(height: 26)          // same height in every cell, so the three labels line up
         }
         .frame(maxWidth: .infinity)
     }

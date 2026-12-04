@@ -60,7 +60,10 @@ case "${1:-}" in
         if [ -n "$C" ]; then
             $SSH "cat '$C/Library/Caches/griha-selftest.log'" > "$OUT/phone-selftest.log" 2>/dev/null
             $SSH "cat '$C/Library/Caches/selftest-flat.jpg'" > "$OUT/phone-selftest-flat.jpg" 2>/dev/null
-            $SSH "rm -f '$C/Library/Caches/griha-diag' '$C/Library/Caches/selftest-flat.jpg'"
+            for name in $($SSH "ls '$C/Library/Caches/' | grep '^griha-snap-.*[.]png\$'"); do
+                $SSH "cat '$C/Library/Caches/$name'" > "$OUT/phone-${name#griha-snap-}" && $SSH "rm -f '$C/Library/Caches/$name'"
+            done
+            $SSH "cd '$C/Library/Caches' && rm -f griha-diag selftest-flat.jpg griha-snap.log"
             cat "$OUT/phone-selftest.log" 2>/dev/null
         fi
         $SSH "rm -f $ROOT/var/tmp/griha-pass.sh"

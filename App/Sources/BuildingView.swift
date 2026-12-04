@@ -9,6 +9,7 @@ struct BuildingView: View {
                 ScrollView {
                     let b = store.building(store.month)
                     VStack(spacing: 18) {
+                        if store.isNew { GetStarted() }
                         MonthSwitcher(month: $store.month)
                         HeroCard(b: b)
                         BuildingStack(b: b)
@@ -47,6 +48,26 @@ struct RouteView: View {
         case .category(let c): CategoryBillsView(category: c)
         case .year: YearView()
         case .bill(let id): BillDetailView(billID: id)
+        }
+    }
+}
+
+/// Shown until the first tenant, rent or bill is added.
+private struct GetStarted: View {
+    @EnvironmentObject var store: Store
+
+    var body: some View {
+        Card(padding: 18, stroke: Theme.gold.opacity(0.35)) {
+            HStack(spacing: 14) {
+                Glyph(symbol: "building.2.fill", color: Theme.gold, size: 48)
+                VStack(alignment: .leading, spacing: 3) {
+                    Text("Set up your building").font(.system(size: 17, weight: .semibold)).foregroundStyle(Theme.text)
+                    Text("Add each floor's tenant and rent, then the shared bills that stay the same every month.")
+                        .font(.system(size: 13)).foregroundStyle(Theme.dim)
+                        .fixedSize(horizontal: false, vertical: true)
+                }
+            }
+            GoldButton(title: "Open Setup", symbol: "slider.horizontal.3") { store.tab = .setup }
         }
     }
 }

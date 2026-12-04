@@ -104,7 +104,47 @@ enum Diag {
         case "state":
             let d = store.data
             write("state.log", "floors=\(d.floors.count) bills=\(d.bills.count) payments=\(d.payments.count) readings=\(d.readings.count) notes=\(d.notes.count) month=\(store.month.key)\n")
+        case "snapshot":
+            let name = String((parts.count > 1 ? parts[1] : "screen").filter { $0.isLetter || $0.isNumber || $0 == "-" }.prefix(40))
+            // Pictures of the screen would show the owner's records: only a building with nothing entered, or the demo.
+            let d = store.data
+            let empty = d.bills.isEmpty && d.payments.isEmpty && d.readings.isEmpty && d.adjustments.isEmpty && d.notes.isEmpty
+                && d.floors.allSatisfy { $0.tenant.isEmpty && $0.phone.isEmpty && $0.meterID.isEmpty && ($0.rent.latest?.amount ?? 0) == 0 }
+            guard empty || store.demo else {
+                append("griha-snap.log", "\(name) refused: the app holds the owner's records\n")
+                return
+            }
+            DispatchQueue.main.asyncAfter(deadline: .now() + 1.0) { snapshot(name.isEmpty ? "screen" : name) }
         default: break
+        }
+    }
+
+    /// The app's window as Library/Caches/griha-snap-<name>.png.
+    static func snapshot(_ name: String) {
+        let scenes = UIApplication.shared.connectedScenes.compactMap { $0 as? UIWindowScene }
+        let windows = scenes.flatMap { $0.windows }
+        guard let window = windows.first(where: { $0.isKeyWindow }) ?? windows.first else {
+            append("griha-snap.log", "\(name) failed: no window\n")
+            return
+        }
+        let fmt = UIGraphicsImageRendererFormat()
+        fmt.scale = 2
+        let img = UIGraphicsImageRenderer(bounds: window.bounds, format: fmt).image { _ in
+            _ = window.drawHierarchy(in: window.bounds, afterScreenUpdates: true)
+        }
+        let url = caches.appendingPathComponent("griha-snap-\(name).png")
+        let ok = (try? img.pngData()?.write(to: url)) != nil
+        append("griha-snap.log", "\(name) \(ok ? "saved" : "failed")\n")
+    }
+
+    static func append(_ name: String, _ text: String) {
+        let url = caches.appendingPathComponent(name)
+        if let h = try? FileHandle(forWritingTo: url) {
+            h.seekToEndOfFile()
+            h.write(Data(text.utf8))
+            try? h.close()
+        } else {
+            try? text.write(to: url, atomically: true, encoding: .utf8)
         }
     }
 

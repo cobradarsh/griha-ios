@@ -297,6 +297,12 @@ final class Store: ObservableObject {
         return url
     }
 
+    /// Nothing entered yet: no tenant, no rent, no bill, no payment.
+    var isNew: Bool {
+        data.bills.isEmpty && data.payments.isEmpty
+            && data.floors.allSatisfy { $0.isOwner || ($0.tenant.isEmpty && ($0.rent.latest?.amount ?? 0) == 0) }
+    }
+
     // MARK: links (griha://building, griha://floor/f3, griha://scan, ...)
 
     func open(_ url: URL) {

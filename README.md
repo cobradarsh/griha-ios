@@ -25,11 +25,12 @@ Nothing is sent anywhere.
 
 Install on the phone over SSH: `bash tools/phone.sh install Griha.ipa`. Then `bash tools/phone.sh pass` checks
 it on the phone in one go: unlock the phone when asked; it opens Griha, runs the self-test (every SF Symbol the
-app uses, edge detection and reading on a made-up bill photo) and switches the test hooks off again. It only
+app uses, edge detection and reading on a made-up bill photo), takes pictures of five screens while the building
+is still empty (the app refuses once it holds your records) and switches the test hooks off again. It only
 touches the app's Library/Caches, never your records.
 
 Test hooks on the phone run only while `Library/Caches/griha-diag` exists in the app's container
-(`griha://_diag/selftest`, `griha://_diag/state`). In the simulator, `GRIHA_DEMO=1` loads a made-up building,
+(`griha://_diag/selftest`, `griha://_diag/state`, `griha://_diag/snapshot/<name>`). In the simulator, `GRIHA_DEMO=1` loads a made-up building,
 `GRIHA_TAB` / `GRIHA_SHEET` open a screen, `GRIHA_SCROLL=end` scrolls it down and `GRIHA_SELFTEST=1` runs the
 self-test.
 

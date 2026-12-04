@@ -44,7 +44,24 @@ while [ $i -lt 90 ]; do
     grep -q 'SELFTEST DONE' "$K/griha-selftest.log" 2>/dev/null && break
     sleep 1; i=$((i + 1))
 done
-rm -f "$K/griha-diag"
-grep -q 'SELFTEST DONE' "$K/griha-selftest.log" 2>/dev/null || { echo "NO-RESULT: the self-test did not finish (did the phone lock again?)"; exit 6; }
+grep -q 'SELFTEST DONE' "$K/griha-selftest.log" 2>/dev/null || { rm -f "$K/griha-diag"; echo "NO-RESULT: the self-test did not finish (did the phone lock again?)"; exit 6; }
 echo "SELFTEST finished after $((SECONDS))s"
+
+# Pictures of a few screens as iOS draws them on this phone. The app refuses (see griha-snap.log) once it holds
+# the owner's records, so these only ever show an empty building.
+rm -f "$K/griha-snap.log"
+for step in building:building floor/f3:floor-3rd bills:bills notes:notes setup:setup; do
+    where="${step%%:*}"; name="${step##*:}"
+    uiopen "griha://$where" >/dev/null 2>&1
+    sleep 1.2
+    uiopen "griha://_diag/snapshot/$name" >/dev/null 2>&1
+    i=0
+    while [ $i -lt 16 ]; do
+        grep -q "^$name " "$K/griha-snap.log" 2>/dev/null && break
+        sleep 0.5; i=$((i + 1))
+    done
+    grep "^$name " "$K/griha-snap.log" 2>/dev/null || echo "$name: no answer"
+done
+uiopen griha://building >/dev/null 2>&1
+rm -f "$K/griha-diag"
 exit 0

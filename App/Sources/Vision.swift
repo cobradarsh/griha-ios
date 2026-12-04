@@ -189,9 +189,9 @@ enum EdgeDetector {
         let sy: CGFloat = now < aspect ? 1 : now / aspect
         let move = CGAffineTransform(translationX: -e0.minX, y: -e0.minY)
         out = out.transformed(by: move.concatenating(CGAffineTransform(scaleX: sx, y: sy)))
-        // A hair inside the edges, so a corner set a little wide leaves no strip of table.
+        // 1% inside the edges, so a corner found or set a little wide leaves no strip of table.
         let e1 = out.extent
-        let keep = e1.insetBy(dx: e1.width * 0.006, dy: e1.height * 0.006).integral
+        let keep = e1.insetBy(dx: e1.width * 0.01, dy: e1.height * 0.01).integral
         out = look(filter, out).cropped(to: keep)
         guard keep.width > 4, keep.height > 4, let res = context.createCGImage(out, from: keep) else { return image }
         return ImageTools.normalized(UIImage(cgImage: res), maxSide: 2600)
