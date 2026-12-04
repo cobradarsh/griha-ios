@@ -1,0 +1,8 @@
+# Keep text as LF everywhere so bash scripts run on the macOS CI runner.
+* text=auto eol=lf
+
+*.png binary
+*.jpg binary
+*.jpeg binary
+*.ttf binary
+*.ipa binary

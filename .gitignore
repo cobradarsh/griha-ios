@@ -1,0 +1,6 @@
+build/
+build-sim/
+build-tests/
+shots/
+*.ipa
+.DS_Store

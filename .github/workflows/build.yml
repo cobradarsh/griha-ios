@@ -1,0 +1,64 @@
+name: Build IPA
+
+on:
+  workflow_dispatch:
+    inputs:
+      shots:
+        description: Run the simulator screenshots
+        type: boolean
+        default: true
+  push:
+    branches: [main]
+
+jobs:
+  build:
+    runs-on: macos-15-intel
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: Toolchain
+        run: |
+          xcodebuild -version
+          xcrun --sdk iphoneos --show-sdk-version
+          swift --version
+
+      - name: Logic tests
+        run: bash tests/run.sh
+
+      - name: Build (device)
+        if: hashFiles('App/Sources/GrihaApp.swift') != ''
+        run: bash build.sh
+
+      - name: Verify
+        if: hashFiles('App/Sources/GrihaApp.swift') != ''
+        run: |
+          APP=build/Payload/Griha.app
+          xcrun lipo -info "$APP/Griha"
+          xcrun otool -l "$APP/Griha" | grep -A4 LC_BUILD_VERSION | head -6
+          plutil -p "$APP/Info.plist" | grep -E 'CFBundleIdentifier|CFBundleIcons|UILaunchScreen|MinimumOSVersion|CFBundleShortVersionString|UsageDescription' || true
+          codesign -d --entitlements - --xml "$APP/Griha" | plutil -p - || true
+          codesign --verify --verbose "$APP"
+          unzip -l build/Griha.ipa
+          shasum -a 256 build/Griha.ipa
+
+      - name: Upload IPA
+        if: hashFiles('App/Sources/GrihaApp.swift') != ''
+        uses: actions/upload-artifact@v4
+        with:
+          name: Griha
+          path: build/Griha.ipa
+          if-no-files-found: error
+
+      - name: Simulator screenshots and self-test
+        if: hashFiles('App/Sources/GrihaApp.swift') != '' && (github.event_name == 'push' || inputs.shots)
+        continue-on-error: true
+        run: bash tools/sim_shots.sh
+
+      - name: Upload screenshots
+        if: hashFiles('App/Sources/GrihaApp.swift') != '' && (github.event_name == 'push' || inputs.shots)
+        continue-on-error: true
+        uses: actions/upload-artifact@v4
+        with:
+          name: screenshots
+          path: shots/
+          if-no-files-found: warn
