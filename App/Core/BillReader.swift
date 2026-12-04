@@ -294,7 +294,7 @@ enum BillReader {
             guard letters >= 4, Double(letters) / Double(max(1, l.count)) > 0.6,
                   !skip.contains(where: { l.contains($0) }) else { continue }
             let s = clean[i].components(separatedBy: cell).first?.trimmingCharacters(in: .whitespaces) ?? clean[i]
-            return s.count > 32 ? String(s.prefix(32)) : s
+            return s.count > 44 ? String(s.prefix(44)) : s
         }
         return nil
     }

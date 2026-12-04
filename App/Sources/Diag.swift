@@ -1,0 +1,182 @@
+import UIKit
+
+/// Made-up bills drawn on the phone, for the self-test and the simulator screenshots. Nothing here is real.
+enum SampleBill {
+    static let lines: [(String, String?, String?)] = [
+        ("Bill Date: 02/12/2026", nil, nil),
+        ("Account ID", "1234509876", nil),
+        ("Previous Reading", "Present Reading", "Units Consumed"),
+        ("4120", "4512", "392"),
+        ("Energy Charges", "Rs 2,744.00", nil),
+        ("Fixed Charges", "Rs 220.00", nil),
+        ("Tax", "Rs 276.00", nil),
+        ("Net Amount Payable", "3,240.00", nil),
+        ("Due Date", "16-12-2026", nil),
+    ]
+
+    /// A flat A4 electricity bill (made up), 1240 × 1754 px.
+    static func paper(title: String = "CITY ELECTRICITY SUPPLY COMPANY", tint: UIColor = UIColor(red: 0.1, green: 0.32, blue: 0.62, alpha: 1)) -> UIImage {
+        let size = CGSize(width: 1240, height: 1754)
+        let fmt = UIGraphicsImageRendererFormat()
+        fmt.scale = 1
+        fmt.opaque = true
+        return UIGraphicsImageRenderer(size: size, format: fmt).image { ctx in
+            UIColor(white: 0.98, alpha: 1).setFill()
+            ctx.fill(CGRect(origin: .zero, size: size))
+            tint.setFill()
+            ctx.fill(CGRect(x: 0, y: 0, width: size.width, height: 170))
+            text(title, 80, 52, 44, .bold, .white)
+            text("Electricity bill (sample)", 80, 112, 28, .regular, UIColor(white: 1, alpha: 0.85))
+            var y: CGFloat = 260
+            for (a, b, c) in lines {
+                text(a, 80, y, 34, .medium, .black)
+                if let b = b { text(b, 560, y, 34, .medium, .black) }
+                if let c = c { text(c, 920, y, 34, .medium, .black) }
+                y += 92
+                UIColor(white: 0.85, alpha: 1).setFill()
+                ctx.fill(CGRect(x: 80, y: y - 30, width: size.width - 160, height: 2))
+            }
+            text("Pay online or at any counter. Thank you.", 80, size.height - 140, 26, .regular, .darkGray)
+        }
+    }
+
+    private static func text(_ s: String, _ x: CGFloat, _ y: CGFloat, _ size: CGFloat, _ w: UIFont.Weight, _ c: UIColor) {
+        (s as NSString).draw(at: CGPoint(x: x, y: y), withAttributes: [.font: UIFont.systemFont(ofSize: size, weight: w), .foregroundColor: c])
+    }
+
+    /// The paper photographed at an angle on a dark table; returns the photo and where its corners really are.
+    static func photo() -> (image: UIImage, truth: Quad) {
+        let W: CGFloat = 1500, H: CGFloat = 2000
+        let truth = Quad(tl: CGPoint(x: 230, y: 260), tr: CGPoint(x: 1270, y: 330),
+                         br: CGPoint(x: 1210, y: 1760), bl: CGPoint(x: 280, y: 1700))
+        let fmt = UIGraphicsImageRendererFormat()
+        fmt.scale = 1
+        fmt.opaque = true
+        let table = UIGraphicsImageRenderer(size: CGSize(width: W, height: H), format: fmt).image { ctx in
+            let colors = [UIColor(red: 0.20, green: 0.14, blue: 0.10, alpha: 1).cgColor,
+                          UIColor(red: 0.10, green: 0.07, blue: 0.05, alpha: 1).cgColor] as CFArray
+            if let g = CGGradient(colorsSpace: CGColorSpaceCreateDeviceRGB(), colors: colors, locations: [0, 1]) {
+                ctx.cgContext.drawLinearGradient(g, start: .zero, end: CGPoint(x: W, y: H), options: [])
+            }
+            for i in stride(from: 0, to: Int(W), by: 37) {   // wood grain
+                UIColor(white: 0, alpha: 0.08 + 0.05 * Double(i % 3)).setFill()
+                ctx.fill(CGRect(x: CGFloat(i), y: 0, width: 9, height: H))
+            }
+        }
+        guard let paperCG = paper().cgImage, let tableCG = table.cgImage else { return (table, truth) }
+        func v(_ p: CGPoint) -> CIVector { CIVector(x: p.x, y: H - p.y) }
+        let warped = CIImage(cgImage: paperCG).applyingFilter("CIPerspectiveTransform", parameters: [
+            "inputTopLeft": v(truth.tl), "inputTopRight": v(truth.tr),
+            "inputBottomRight": v(truth.br), "inputBottomLeft": v(truth.bl),
+        ])
+        let out = warped.composited(over: CIImage(cgImage: tableCG))
+        guard let cg = EdgeDetector.context.createCGImage(out, from: CGRect(x: 0, y: 0, width: W, height: H)) else { return (table, truth) }
+        return (UIImage(cgImage: cg), truth)
+    }
+}
+
+/// Test hooks. On the phone they run only while Library/Caches/griha-diag exists; in the simulator
+/// GRIHA_SELFTEST=1 runs the self-test. Results go to Library/Caches/griha-selftest.log.
+enum Diag {
+    static var caches: URL { FileManager.default.urls(for: .cachesDirectory, in: .userDomainMask)[0] }
+    static var enabled: Bool { FileManager.default.fileExists(atPath: caches.appendingPathComponent("griha-diag").path) }
+
+    static func startIfAsked(_ store: Store) {
+        if ProcessInfo.processInfo.environment["GRIHA_SELFTEST"] == "1" { selfTest(store) }
+    }
+
+    static func handle(_ parts: [String], store: Store) {
+        guard enabled else { return }
+        switch parts.first ?? "" {
+        case "selftest": selfTest(store)
+        case "state":
+            let d = store.data
+            write("state.log", "floors=\(d.floors.count) bills=\(d.bills.count) payments=\(d.payments.count) readings=\(d.readings.count) notes=\(d.notes.count) month=\(store.month.key)\n")
+        default: break
+        }
+    }
+
+    static func write(_ name: String, _ text: String) {
+        try? text.write(to: caches.appendingPathComponent(name), atomically: true, encoding: .utf8)
+    }
+
+    static func selfTest(_ store: Store) {
+        let demo = store.demo
+        let meters = store.meterIDs
+        let data = store.data
+        DispatchQueue.global(qos: .userInitiated).async {
+            var log = "Griha self-test \(Dates.stamp(Date())) iOS \(UIDevice.current.systemVersion)\n"
+            var pass = 0, fail = 0
+            func check(_ ok: Bool, _ what: String) {
+                if ok { pass += 1 } else { fail += 1 }
+                log += (ok ? "ok   " : "FAIL ") + what + "\n"
+            }
+
+            // 1. every SF Symbol the app uses exists on this iOS
+            if let path = Bundle.main.path(forResource: "symbols", ofType: "txt"),
+               let list = try? String(contentsOfFile: path, encoding: .utf8) {
+                let names = list.split(separator: "\n").map(String.init).filter { !$0.isEmpty }
+                let missing = names.filter { UIImage(systemName: $0) == nil }
+                check(missing.isEmpty, "\(names.count) symbols, missing: \(missing.joined(separator: ", "))")
+            } else {
+                check(false, "symbols.txt not in the app")
+            }
+
+            // 2. edges of a bill photographed at an angle
+            let (photo, truth) = SampleBill.photo()
+            let t0 = Date()
+            let found = EdgeDetector.detect(photo)
+            let err = found.map { $0.quad.error(to: truth, in: photo.size) } ?? 1
+            check(found != nil && err < 0.03,
+                  "edges found by \(found?.method ?? "nothing") conf \(String(format: "%.2f", found?.confidence ?? 0)), corner error \(String(format: "%.3f", err)) of the diagonal, \(Int(Date().timeIntervalSince(t0) * 1000)) ms")
+
+            // 3. flatten it and read it
+            let flat = EdgeDetector.crop(photo, quad: found?.quad ?? truth, filter: .clean)
+            check(abs(flat.size.width / flat.size.height - 1240.0 / 1754.0) < 0.06,
+                  "flattened page \(Int(flat.size.width))x\(Int(flat.size.height)) has A4 proportions")
+            if let jpg = flat.jpegData(compressionQuality: 0.8) { try? jpg.write(to: caches.appendingPathComponent("selftest-flat.jpg")) }
+            let t1 = Date()
+            let (g, rows) = TextReader.read([flat], meters: ["f3": "1234509876"])
+            log += "  rows read: \(rows.count), \(Int(Date().timeIntervalSince(t1) * 1000)) ms\n"
+            for r in rows { log += "    | \(r)\n" }
+            check(g.amount == 324_000, "amount \(g.amount.map { Money.format($0) } ?? "none")")
+            check(g.category == .electricity, "category \(g.category?.title ?? "none")")
+            check(g.present == 4512 && g.previous == 4120, "readings \(g.previous.map { Money.units($0) } ?? "-") -> \(g.present.map { Money.units($0) } ?? "-")")
+            check(g.units == 392, "units \(g.units.map { Money.units($0) } ?? "none")")
+            check(g.meterMatch == "f3", "account number picks the floor (\(g.meterMatch ?? "none"))")
+            check(g.billDate == BillReader.make(2026, 12, 2), "bill date \(g.billDate.map { Dates.medium($0) } ?? "none")")
+
+            // 4. statement PDF (demo data only: never render the user's real tenants)
+            if demo, let fm = Ledger.building(data, Month.current(), today: Date()).floors.first(where: { $0.floor.collects }) {
+                DispatchQueue.main.sync {
+                    let bills = store.bills(for: fm)
+                    if let url = Statement.pdf(fm, bills: bills, store: store), let doc = CGPDFDocument(url as CFURL) {
+                        check(doc.numberOfPages >= 1, "statement PDF has \(doc.numberOfPages) pages")
+                        if let png = render(doc, 1) { try? png.write(to: caches.appendingPathComponent("statement-p1.png")) }
+                        if doc.numberOfPages > 1, let png = render(doc, 2) { try? png.write(to: caches.appendingPathComponent("statement-p2.png")) }
+                    } else {
+                        check(false, "statement PDF")
+                    }
+                }
+            }
+            _ = meters
+            log += "SELFTEST DONE pass=\(pass) fail=\(fail)\n"
+            write("griha-selftest.log", log)
+        }
+    }
+
+    static func render(_ doc: CGPDFDocument, _ n: Int) -> Data? {
+        guard let page = doc.page(at: n) else { return nil }
+        let box = page.getBoxRect(.mediaBox)
+        let fmt = UIGraphicsImageRendererFormat()
+        fmt.scale = 2
+        let img = UIGraphicsImageRenderer(size: box.size, format: fmt).image { ctx in
+            UIColor.white.setFill()
+            ctx.fill(box)
+            ctx.cgContext.translateBy(x: 0, y: box.height)
+            ctx.cgContext.scaleBy(x: 1, y: -1)
+            ctx.cgContext.drawPDFPage(page)
+        }
+        return img.pngData()
+    }
+}

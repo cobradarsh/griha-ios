@@ -37,7 +37,7 @@ struct CoreTests {
         eq(Money.format(-5_000), "−₹50", "negative")
         eq(Money.format(0), "₹0", "zero")
         eq(Money.format(100_000_000), "₹10,00,000", "ten lakh")
-        eq(Money.format(123_456_789_00), "₹1,23,45,67,89", "crore grouping")
+        eq(Money.format(123_456_789_00), "₹12,34,56,789", "crore grouping")
         eq(Money.parse("2400"), 240_000, "plain")
         eq(Money.parse("2,400"), 240_000, "comma")
         eq(Money.parse("₹ 2,400.50"), 240_050, "rupee sign and paise")
