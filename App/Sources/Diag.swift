@@ -103,7 +103,7 @@ enum Diag {
         case "selftest": selfTest(store)
         case "state":
             let d = store.data
-            write("state.log", "floors=\(d.floors.count) bills=\(d.bills.count) payments=\(d.payments.count) readings=\(d.readings.count) notes=\(d.notes.count) month=\(store.month.key)\n")
+            write("state.log", "floors=\(d.floors.count) bills=\(d.bills.count) payments=\(d.payments.count) readings=\(d.readings.count) notes=\(d.notes.count) month=\(store.month.key) own=\(d.floors.filter { !$0.skips.isEmpty }.map { $0.id + ":" + $0.skips.map { $0.rawValue }.joined(separator: "+") }.joined(separator: ","))\n")
         case "snapshot":
             let name = String((parts.count > 1 ? parts[1] : "screen").filter { $0.isLetter || $0.isNumber || $0 == "-" }.prefix(40))
             // Pictures of the screen would show the owner's records: only a building with nothing entered, or the demo.
@@ -115,6 +115,38 @@ enum Diag {
                 return
             }
             DispatchQueue.main.asyncAfter(deadline: .now() + 1.0) { snapshot(name.isEmpty ? "screen" : name) }
+        case "readbill":
+            // A saved bill's pages read again, logging what the recogniser sees and what the reader makes of it.
+            // Nothing is changed; `phone.sh pass` takes the log off the phone and deletes it here.
+            let id = String((parts.count > 1 ? parts[1] : "").filter { $0.isLetter || $0.isNumber || $0 == "-" }.prefix(40))
+            guard !id.isEmpty, let b = store.data.bills.first(where: { $0.id == id }) else {
+                if !id.isEmpty { write("griha-read-\(id).log", "no such bill\nREAD DONE\n") }
+                return
+            }
+            let imgs = b.pages.compactMap { store.pageImage(b, $0) }
+            let meters = store.meterIDs
+            Task.detached(priority: .userInitiated) {
+                var out = "Griha read \(id): \(imgs.count) page(s)\n"
+                var lines: [String] = []
+                for (n, img) in imgs.enumerated() {
+                    let boxes = TextReader.boxes(img)
+                    out += "page \(n + 1): \(Int(img.size.width))x\(Int(img.size.height)), tilt \(String(format: "%.4f", TextRows.skew(boxes))), \(boxes.count) boxes\n"
+                    for bx in boxes {
+                        let sl = bx.slope.map { String(format: "%.4f", $0) } ?? "-"
+                        out += "  box x \(String(format: "%.3f", bx.x)) y \(String(format: "%.4f", bx.y)) w \(String(format: "%.3f", bx.w)) h \(String(format: "%.4f", bx.h)) slope \(sl) | \(bx.text)\n"
+                    }
+                    let rows = TextRows.join(boxes)
+                    for r in rows { out += "  row \(r)\n" }
+                    lines += rows
+                }
+                let g = BillReader.read(lines, meters: meters)
+                out += "guess amount \(g.amount.map { Money.format($0) } ?? "-") present \(g.present.map { Money.units($0) } ?? "-")"
+                out += " previous \(g.previous.map { Money.units($0) } ?? "-") units \(g.units.map { Money.units($0) } ?? "-")"
+                out += " date \(g.billDate.map { Dates.medium($0) } ?? "-") vendor \(g.vendor ?? "-")"
+                out += " category \(g.category?.rawValue ?? "-") meter \(g.meterMatch ?? "-")\n"
+                out += "READ DONE\n"
+                write("griha-read-\(id).log", out)
+            }
         default: break
         }
     }

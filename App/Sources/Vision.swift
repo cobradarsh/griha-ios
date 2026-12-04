@@ -218,7 +218,10 @@ enum EdgeDetector {
 
 /// On-device text recognition, joined back into printed rows for BillReader.
 enum TextReader {
-    static func rows(_ image: UIImage) -> [String] {
+    static func rows(_ image: UIImage) -> [String] { TextRows.join(boxes(image)) }
+
+    /// The recognised lines with their boxes (0...1, top-left origin) and their tilt.
+    static func boxes(_ image: UIImage) -> [TextBox] {
         guard let cg = image.cgImage else { return [] }
         let req = VNRecognizeTextRequest()
         req.recognitionLevel = .accurate
@@ -226,12 +229,15 @@ enum TextReader {
         req.recognitionLanguages = ["en-US"]
         let handler = VNImageRequestHandler(cgImage: cg, orientation: .up, options: [:])
         guard (try? handler.perform([req])) != nil, let obs = req.results else { return [] }
-        let boxes = obs.compactMap { o -> TextBox? in
+        return obs.compactMap { o -> TextBox? in
             guard let t = o.topCandidates(1).first?.string else { return nil }
             let b = o.boundingBox
-            return TextBox(text: t, x: Double(b.minX), y: Double(1 - b.maxY), w: Double(b.width), h: Double(b.height))
+            // the line's own angle from its corners (Vision's origin is bottom-left, so the sign flips)
+            let dx = Double(o.topRight.x - o.topLeft.x)
+            let slope: Double? = dx > 0.05 ? -Double(o.topRight.y - o.topLeft.y) / dx : nil
+            return TextBox(text: t, x: Double(b.minX), y: Double(1 - b.maxY), w: Double(b.width), h: Double(b.height),
+                           slope: slope)
         }
-        return TextRows.join(boxes)
     }
 
     /// Reads up to three pages, stopping once an amount is found.

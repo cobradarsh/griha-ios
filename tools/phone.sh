@@ -7,9 +7,12 @@
 #   phone.sh enable | disable      create / remove the test-hook marker (Library/Caches/griha-diag)
 #   phone.sh selftest              run the self-test (phone unlocked, hooks enabled) and print its log
 #   phone.sh pull <file> <dest>    copy a file from the app's Library/Caches (e.g. selftest-flat.jpg)
-#   phone.sh pass [seconds]        ONE go for a locked phone: waits (default 300 s) until someone unlocks it, opens
+#   phone.sh pass [seconds] [bill id ...]
+#                                  ONE go for a locked phone: waits (default 300 s) until someone unlocks it, opens
 #                                  Griha, runs the self-test with the hooks on, then switches them off again;
-#                                  the log and the flattened test page land in ./shots (GRIHA_OUT to change)
+#                                  the log and the flattened test page land in ./shots (GRIHA_OUT to change).
+#                                  Bill ids: those saved bills are read again with this build's reader; their logs
+#                                  hold the bills' text, so they go to GRIHA_PRIVATE (a folder OUTSIDE the repo).
 set -u
 SSH="${GRIHA_SSH:-ssh -o BatchMode=yes -o ConnectTimeout=12 -o ServerAliveInterval=15 ${GRIHA_PHONE:-iphone-root}}"
 BID=com.cobradarsh.griha
@@ -52,9 +55,15 @@ case "${1:-}" in
         $SSH "cat '$C/Library/Caches/$2'" > "$3" && ls -la "$3"
         ;;
     pass)
+        shift
+        WAITS="${1:-300}"; [ $# -gt 0 ] && shift
+        IDS="$*"
+        if [ -n "$IDS" ] && [ -z "${GRIHA_PRIVATE:-}" ]; then
+            echo "reading saved bills: set GRIHA_PRIVATE to a folder outside the repo (the logs hold the bills' text)"; exit 2
+        fi
         OUT="${GRIHA_OUT:-shots}"; mkdir -p "$OUT"
         tr -d '\r' < "$(dirname "$0")/phone_pass.sh" | $SSH "cat > $ROOT/var/tmp/griha-pass.sh" || exit 1
-        $SSH "bash $ROOT/var/tmp/griha-pass.sh '$ROOT' '${2:-300}'"
+        $SSH "bash $ROOT/var/tmp/griha-pass.sh '$ROOT' '$WAITS' $IDS"
         R=$?
         C=$(container)
         if [ -n "$C" ]; then
@@ -63,12 +72,17 @@ case "${1:-}" in
             for name in $($SSH "ls '$C/Library/Caches/' | grep '^griha-snap-.*[.]png\$'"); do
                 $SSH "cat '$C/Library/Caches/$name'" > "$OUT/phone-${name#griha-snap-}" && $SSH "rm -f '$C/Library/Caches/$name'"
             done
-            $SSH "cd '$C/Library/Caches' && rm -f griha-diag selftest-flat.jpg griha-snap.log"
+            for id in $IDS; do
+                case "$id" in *[!A-Za-z0-9-]*) continue ;; esac
+                $SSH "cat '$C/Library/Caches/griha-read-$id.log'" > "$GRIHA_PRIVATE/read-$id.log" 2>/dev/null
+                $SSH "rm -f '$C/Library/Caches/griha-read-$id.log'"
+            done
+            $SSH "cd '$C/Library/Caches' && rm -f griha-diag selftest-flat.jpg griha-snap.log state.log"
             cat "$OUT/phone-selftest.log" 2>/dev/null
         fi
         $SSH "rm -f $ROOT/var/tmp/griha-pass.sh"
         echo "pass-exit=$R"
         exit $R
         ;;
-    *) sed -n '2,13p' "$0"; exit 2 ;;
+    *) sed -n '2,16p' "$0"; exit 2 ;;
 esac

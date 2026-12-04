@@ -237,6 +237,20 @@ final class Store: ObservableObject {
         update { $0.readings.removeAll { $0.floorID == floorID && $0.month == m } }
     }
 
+    /// A scanned bill's previous reading, kept when nothing earlier is known for the floor: up to the first tracked
+    /// month it becomes the floor's starting reading, after that the previous month's reading.
+    func startMeter(_ floorID: String, before m: Month, at value: Double) {
+        update { d in
+            guard let i = d.floors.firstIndex(where: { $0.id == floorID }),
+                  !d.readings.contains(where: { $0.floorID == floorID && $0.month < m }) else { return }
+            if m <= d.floors[i].since {
+                if d.floors[i].startReading == nil { d.floors[i].startReading = value }
+            } else {
+                d.readings.append(Reading(floorID: floorID, month: m.previous, value: value, date: m.previous.date(day: 28)))
+            }
+        }
+    }
+
     func saveAdjustment(_ a: Adjustment) {
         update { d in
             if let i = d.adjustments.firstIndex(where: { $0.id == a.id }) { d.adjustments[i] = a } else { d.adjustments.append(a) }

@@ -108,6 +108,8 @@ struct CoreTests {
         setRent("g", 1_500_000)
         setRent("f1", 2_200_000)
         setRent("f3", 2_400_000)
+        // the base case: every floor shares every bill (the 3rd floor's own Wi-Fi is tested on its own)
+        if let i = d.floors.firstIndex(where: { $0.id == "f3" }) { d.floors[i].skips = [] }
         if let i = d.floors.firstIndex(where: { $0.id == "f3" }) { d.floors[i].startReading = 4120; d.floors[i].meterID = "1234509876" }
         d.settings.fixed[BillCategory.wifi.rawValue] = [AmountStep(from: dec, amount: 119_900)]
         d.bills = [
@@ -209,6 +211,26 @@ struct CoreTests {
         // a new building: nothing to pay yet, so no floor says "Due"
         let empty = Ledger.building(GrihaData.fresh(today), dec, today: today)
         check(empty.floors.allSatisfy { $0.status == ($0.floor.isOwner ? PayStatus.owner : .nothingDue) }, "new building: nothing due")
+
+        // the user's building: the 3rd floor has its own Wi-Fi, so the building's Wi-Fi splits 3 ways
+        var d7 = d
+        let i7 = d7.floors.firstIndex { $0.id == "f3" }!
+        d7.floors[i7].skips = [.wifi]
+        let b7 = Ledger.building(d7, dec, today: today)
+        let wifi7 = b7.shared.first { $0.category == .wifi }!
+        eq(wifi7.shares.count, 3, "Wi-Fi split 3 ways")
+        eq(wifi7.shares["f3"], nil, "3rd takes no Wi-Fi share")
+        eq(wifi7.shares["g"], 40_000, "₹1,199 ÷ 3 -> ₹400 for a tenant")
+        eq(wifi7.shares["f2"], 39_900, "landlord takes the rounding: ₹399")
+        eq(wifi7.skipped, ["f3"], "3rd floor listed as having its own")
+        eq(wifi7.detail(for: "g"), "₹1,199 ÷ 3, rounded", "line detail shows 3 ways")
+        let f3w = b7.floors.first { $0.floor.id == "f3" }!
+        eq(f3w.shared, 60_000 + 75_000, "3rd shares water and maintenance only")
+        check(!f3w.lines.contains { $0.kind == .shared(.wifi) }, "no Wi-Fi line on the 3rd floor")
+        eq(b7.floors.first { $0.floor.id == "g" }!.shared, 60_000 + 40_000 + 75_000, "ground's Wi-Fi share is ₹400")
+        eq(b7.shared.first { $0.category == .water }!.shares.count, 4, "water still split 4 ways")
+        eq(b7.sharing, 4, "the building still shares 4 ways")
+        eq(Ledger.sharingFloors(d7, for: .wifi).map { $0.id }, ["g", "f1", "f2"], "Wi-Fi floors")
 
         // extra charge and discount
         var d5 = d
@@ -360,6 +382,51 @@ struct CoreTests {
            "2026.12.02 v1.2.3 192.168.1.1 4512.000 0.500 12.5", "dates, versions, addresses, long decimals, 0. left alone")
         eq(BillReader.firstNumber("4.512"), 4.512, "a reading keeps a lone full stop")
         eq(BillReader.firstNumber("4.512.00"), 4512, "a reading whose comma was read as a full stop")
+
+        // A BESCOM slip as the phone reads it (made-up numbers; the Kannada comes out as noise; "t" read as "l"):
+        // readings and units from their own rows, not "Units chargeable" (after Gruha Jyothi's free units), and
+        // the reading date, not the GJS registration date.
+        let slip = BillReader.read([
+            "Gnww dowa xoe0w",
+            "aswa wow / ELECTRICITY BILL",
+            "GSTN No: 29AACCB1412G1Z5",
+            "O/o.AEE(Ele.) S99-SAMPLE NAGAR",
+            "Accounl Details",
+            "Wo/GJS Reg Date | 15/06/2025",
+            "/Entitlement Unils | 42.0",
+            "Bwa/Bill Period | 02/11/2026 - 02/12/2026",
+            "Rdng. Dale | 02/12/2026",
+            "Pres. Rdg. | 4812",
+            "Prev. Rdg. | 4650",
+            "Constanl | 1",
+            "Consumplion(Unils) | 162",
+            "Recorded MD | 1.0 KW",
+            "Eligible for subsidy | 42.0",
+            "Units chargeable | 120.0",
+            "Energy Charges (Unit, Rate, Amount)",
+            "162.0 | 5.8 | 939.60",
+            "Net Payable | ₹ 1,234.00",
+            "Due Date | 18/12/2026",
+        ])
+        eq(slip.present, 4812, "BESCOM present reading")
+        eq(slip.previous, 4650, "BESCOM previous reading")
+        eq(slip.units, 162, "consumption, not units chargeable")
+        eq(slip.amount, 123_400, "net payable")
+        eq(slip.billDate, BillReader.make(2026, 12, 2), "reading date, not the GJS registration date")
+        eq(slip.vendor, "BESCOM", "BESCOM known by its GSTIN")
+        eq(slip.category, .electricity, "electricity")
+
+        // the same slip when the rows still come apart, each value on a row of its own above its label: the
+        // readings are the pair whose difference is the stated consumption
+        let apart = BillReader.read(["ELECTRICITY BILL", "4812", "Pres. Rdg.", "4650", "Prev. Rdg.", "1", "Constant",
+                                     "162", "Consumption(Units)", "1.0 KW", "Recorded MD"])
+        eq(apart.present, 4812, "present reading from the row above its label")
+        eq(apart.previous, 4650, "previous reading from the row above its label")
+        eq(apart.units, 162, "units agree with the readings, not the next row's 1.0 KW")
+        let noUnits = BillReader.read(["4812", "Pres. Rdg.", "4650", "Prev. Rdg.", "1", "Constant"])
+        check(noUnits.present == 4812 && noUnits.previous == 4650 && noUnits.units == 162, "without a stated consumption: the closest pair")
+        check(BillReader.find("pres rdg", in: "x/pres.rdg.") != nil && BillReader.find("units", in: "unils") != nil,
+              "labels found through misreads")
     }
 
     static func rowTests() {
@@ -370,6 +437,25 @@ struct CoreTests {
             TextBox(text: "BESCOM", x: 0.3, y: 0.1, w: 0.3, h: 0.04),
         ])
         eq(rows, ["BESCOM", "Net Amount Payable | 3,240.00", "Due Date"], "boxes joined into rows")
+
+        // a slip photographed a little turned: each value sits 40% of a line above its label (made-up numbers)
+        let labels = ["Rdng. Date", "Pres. Rdg.", "Prev. Rdg.", "Constant", "Consumption(Units)", "Recorded MD", "Net Payable"]
+        let values = ["02/12/2026", "4812", "4650", "1", "162", "1.0 KW", "₹ 1,234.00"]
+        var turned: [TextBox] = []
+        for i in labels.indices {
+            let y = 0.30 + Double(i) * 0.02
+            turned.append(TextBox(text: labels[i], x: 0.05, y: y, w: 0.40, h: 0.01))
+            turned.append(TextBox(text: values[i], x: 0.80, y: y - 0.008, w: 0.15, h: 0.01))
+        }
+        check(abs(TextRows.skew(turned) + 0.0128) < 0.001, "tilt measured from labels and their values")
+        let level = TextRows.join(turned)
+        eq(level.count, labels.count, "every value back on its label's row")
+        eq(level[1], "Pres. Rdg. | 4812", "levelled row")
+        let tg = BillReader.read(level)
+        check(tg.present == 4812 && tg.previous == 4650 && tg.units == 162 && tg.amount == 123_400, "turned slip read")
+        // the recogniser's own line angles, when it gives them, are used instead
+        let tilted = turned.map { b -> TextBox in var c = b; c.slope = -0.0128; return c }
+        eq(TextRows.join(tilted).count, labels.count, "levelled by the line angles")
     }
 
     static func codableTests() {
@@ -399,6 +485,21 @@ struct CoreTests {
         eq(old.notes.first?.tags, ["g"], "note tags")
         eq(old.settings.faceID, true, "settings kept")
         eq(old.settings.ratePerUnit, 0, "missing setting defaults")
+
+        // a version 1 file gets the 3rd floor's own Wi-Fi once (the user's word, 2026-12-04); later files keep the choice
+        let v1 = """
+        {"floors":[{"id":"g","level":0},{"id":"f1","level":1},{"id":"f2","level":2,"isOwner":true},{"id":"f3","level":3}]}
+        """
+        let m1 = try? GrihaData.decoder.decode(GrihaData.self, from: Data(v1.utf8))
+        eq(m1?.floors.first { $0.id == "f3" }?.skips, [.wifi], "version 1: the 3rd floor has its own Wi-Fi")
+        eq(m1?.floors.first { $0.id == "g" }?.skips, [], "other floors share Wi-Fi")
+        eq(m1?.version, 2, "now version 2")
+        let v2 = """
+        {"version":2,"floors":[{"id":"f3","level":3,"skips":[]}]}
+        """
+        let m2 = try? GrihaData.decoder.decode(GrihaData.self, from: Data(v2.utf8))
+        eq(m2?.floors.first?.skips, [], "version 2 keeps the user's choice")
+        eq(GrihaData.fresh(today).floors.first { $0.id == "f3" }?.skips, [.wifi], "a new building: the 3rd floor's own Wi-Fi")
     }
 
     static func zipTest() {

@@ -252,11 +252,12 @@ private struct SharedCard: View {
                 NavigationLink(value: Route.category(s.category)) { row(s) }.buttonStyle(.plain)
             }
             Hairline()
-            HStack {
-                Text("A rented floor's share").font(.system(size: 14)).foregroundStyle(Theme.dim)
-                Spacer()
-                Text(Money.format(b.shared.reduce(0) { $0 + $1.each }))
-                    .font(Theme.num(16)).monospacedDigit().foregroundStyle(Theme.text)
+            ForEach(shareGroups, id: \.self) { g in
+                HStack {
+                    Text(g.label).font(.system(size: 14)).foregroundStyle(Theme.dim)
+                    Spacer()
+                    Text(Money.format(g.amount)).font(Theme.num(16)).monospacedDigit().foregroundStyle(Theme.text)
+                }
             }
             if b.shared.contains(where: { $0.rounded }) {
                 Text("Tenants' shares are rounded to whole rupees; your floor's share takes the difference.")
@@ -272,6 +273,10 @@ private struct SharedCard: View {
             VStack(alignment: .leading, spacing: 2) {
                 Text(s.category.title).font(.system(size: 15, weight: .medium)).foregroundStyle(Theme.text)
                 Text(source(s)).font(.system(size: 12)).foregroundStyle(s.total == 0 ? Theme.amber : Theme.faint)
+                if !s.skipped.isEmpty {
+                    Text("Split \(s.shares.count) ways · \(names(s.skipped)) \(s.skipped.count == 1 ? "has its" : "have their") own")
+                        .font(.system(size: 12)).foregroundStyle(Theme.faint)
+                }
             }
             Spacer()
             VStack(alignment: .trailing, spacing: 2) {
@@ -283,6 +288,30 @@ private struct SharedCard: View {
             Image(systemName: "chevron.right").font(.system(size: 12, weight: .semibold)).foregroundStyle(Theme.faint)
         }
         .contentShape(Rectangle())
+    }
+
+    private struct ShareGroup: Hashable {
+        let label: String
+        let amount: Paise
+    }
+
+    /// What a rented floor pays towards the shared bills: one line when every rented floor pays the same, else one
+    /// line per amount (the 3rd floor, with its own Wi-Fi, pays less).
+    private var shareGroups: [ShareGroup] {
+        let rented = b.floors.filter { $0.floor.collects && $0.floor.sharesCommon && $0.status != .notTracked }
+        let byAmount = Dictionary(grouping: rented, by: { $0.shared })
+        guard byAmount.count > 1 else {
+            return [ShareGroup(label: "A rented floor's share", amount: rented.first?.shared ?? b.shared.reduce(0) { $0 + $1.each })]
+        }
+        return byAmount.keys.sorted(by: >).map { v in
+            let names = byAmount[v, default: []].sorted { $0.floor.level < $1.floor.level }.map { $0.floor.name }
+            let list = names.count == 1 ? names[0] : names.dropLast().joined(separator: ", ") + " and " + (names.last ?? "")
+            return ShareGroup(label: names.count == 1 ? "\(list) floor's share" : "\(list) floors, each", amount: v)
+        }
+    }
+
+    private func names(_ ids: [String]) -> String {
+        ids.compactMap { id in b.floors.first { $0.floor.id == id }?.floor.title }.joined(separator: ", ")
     }
 
     private func source(_ s: SharedLine) -> String {

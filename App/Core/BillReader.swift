@@ -18,27 +18,54 @@ struct BillGuess: Hashable {
 struct TextBox: Hashable {
     var text: String
     var x: Double, y: Double, w: Double, h: Double
+    var slope: Double? = nil        // the line's tilt (dy/dx, y down) when the recogniser reports it
+    var mid: Double { y + h / 2 }
+    var cx: Double { x + w / 2 }
 }
 
 enum TextRows {
-    /// Joins boxes that sit on the same line, left to right, so "Net amount payable" and "3,240.00" printed in two
-    /// table columns become one row.
+    /// Joins boxes that sit on the same printed line, left to right, so "Net amount payable" and "3,240.00" printed
+    /// in two table columns become one row. A slip photographed a little turned prints each value up to half a line
+    /// off its label (the user's BESCOM slips, 2026-12-04), so every box is first levelled by the page's tilt.
     static func join(_ boxes: [TextBox]) -> [String] {
-        let sorted = boxes.filter { !$0.text.trimmingCharacters(in: .whitespaces).isEmpty }
-            .sorted { ($0.y + $0.h / 2) < ($1.y + $1.h / 2) }
-        var rows: [[TextBox]] = []
-        for b in sorted {
-            let mid = b.y + b.h / 2
-            if let last = rows.last, let ref = last.first {
-                let refMid = ref.y + ref.h / 2
-                if abs(mid - refMid) < 0.5 * min(b.h, ref.h) {
-                    rows[rows.count - 1].append(b)
+        let bs = boxes.filter { !$0.text.trimmingCharacters(in: .whitespaces).isEmpty }
+        let tilt = skew(bs)
+        let level = bs.map { (box: $0, y: $0.mid - tilt * $0.cx) }.sorted { $0.y < $1.y }
+        var rows: [[(box: TextBox, y: Double)]] = []
+        for item in level {
+            if let last = rows.last {
+                let refY = last.map { $0.y }.reduce(0, +) / Double(last.count)
+                let refH = last.map { $0.box.h }.min() ?? item.box.h
+                if abs(item.y - refY) < 0.5 * min(item.box.h, refH) {
+                    rows[rows.count - 1].append(item)
                     continue
                 }
             }
-            rows.append([b])
+            rows.append([item])
         }
-        return rows.map { $0.sorted { $0.x < $1.x }.map { $0.text }.joined(separator: BillReader.cell) }
+        return rows.map { $0.map { $0.box }.sorted { $0.x < $1.x }.map { $0.text }.joined(separator: BillReader.cell) }
+    }
+
+    /// The page's tilt as dy/dx: from the recogniser's own line angles when it reports them, else from each box on
+    /// the right and the nearest box wholly to its left (a value and its label). 0 when there is too little to go on.
+    static func skew(_ bs: [TextBox]) -> Double {
+        let angles = bs.filter { $0.w > 0.2 }.compactMap { $0.slope }
+        if angles.count >= 3, let m = median(angles), abs(m) > 0.002 { return max(-0.1, min(0.1, m)) }
+        var pairs: [Double] = []
+        for v in bs where v.cx > 0.5 {
+            let left = bs.filter { $0.x + $0.w < v.x && abs($0.mid - v.mid) < 1.5 * max($0.h, v.h) }
+            guard let l = left.min(by: { abs($0.mid - v.mid) < abs($1.mid - v.mid) }) else { continue }
+            let dx = v.cx - l.cx
+            if dx > 0.25 { pairs.append((v.mid - l.mid) / dx) }
+        }
+        guard pairs.count >= 3, let m = median(pairs) else { return 0 }
+        return max(-0.1, min(0.1, m))
+    }
+
+    static func median(_ xs: [Double]) -> Double? {
+        guard !xs.isEmpty else { return nil }
+        let s = xs.sorted()
+        return s.count % 2 == 1 ? s[s.count / 2] : (s[s.count / 2 - 1] + s[s.count / 2]) / 2
     }
 }
 
@@ -51,10 +78,10 @@ enum BillReader {
         g.amount = amount(low)
         g.vendor = vendor(clean, low)
         g.billDate = billDate(low)
-        g.present = labelled(low, keys: presentKeys)
-        g.previous = labelled(low, keys: previousKeys)
-        g.units = labelled(low, keys: unitKeys, maxValue: 100_000)
-        if g.units == nil, let p = g.present, let q = g.previous, p >= q { g.units = p - q }
+        let meter = meterFigures(low)
+        g.present = meter.present
+        g.previous = meter.previous
+        g.units = meter.units
         g.meterMatch = meter(low, meters)
         return g
     }
@@ -68,6 +95,28 @@ enum BillReader {
         t = t.replacingOccurrences(of: "\t", with: " ")
         while t.contains("  ") { t = t.replacingOccurrences(of: "  ", with: " ") }
         return t.trimmingCharacters(in: .whitespaces)
+    }
+
+    /// Where a label sits in a piece of text, forgiving what the recogniser gets wrong on thermal slips: "l" for
+    /// "t" ("Unils", "Accounl", "Dale"), and dots, brackets and missing spaces ("Pres.Rdg.", "Consumption(Units)").
+    static func find(_ key: String, in text: String) -> Range<String.Index>? {
+        let words = loose(key).split(separator: " ").map { NSRegularExpression.escapedPattern(for: String($0)) }
+        guard !words.isEmpty else { return nil }
+        let t = loose(text)
+        guard let r = t.range(of: words.joined(separator: #"\s*"#), options: .regularExpression) else { return nil }
+        // loose() changes characters one for one, so the offsets hold in the original text
+        let a = t.distance(from: t.startIndex, to: r.lowerBound), b = t.distance(from: t.startIndex, to: r.upperBound)
+        return text.index(text.startIndex, offsetBy: a)..<text.index(text.startIndex, offsetBy: b)
+    }
+
+    static func loose(_ s: String) -> String {
+        String(s.map { c -> Character in
+            switch c {
+            case "l": return "t"
+            case ".", "(", ")", ":", "/", "-", "_", "[", "]": return " "
+            default: return c
+            }
+        })
     }
 
     // MARK: category
@@ -120,14 +169,14 @@ enum BillReader {
             let cells = l.components(separatedBy: cell)
             for (p, key) in amountKeys.enumerated() {
                 if let b = best, b.prio <= p { break }
-                guard let ci = cells.firstIndex(where: { $0.contains(key) }) else { continue }
+                guard let ci = cells.firstIndex(where: { find(key, in: $0) != nil }) else { continue }
                 let here = cells[ci]
                 // the bare words "amount" and "total" also head tax and unit rows
                 if p >= amountKeys.count - 2, badTotalWords.contains(where: { here.contains($0) }) { continue }
                 // "amount payable after due date", "late payment fee"
                 if here.contains("after") || here.contains("late") || here.contains("before") { continue }
-                let next = i + 1 < low.count ? low[i + 1] : nil
-                guard let v = value(cells, ci, key, next, { money(in: $0).first }), v > 0, v < 100_000_000 else { continue }
+                guard let v = near(low, i, cells, ci, key, { money(in: $0).first })
+                    .first(where: { $0 > 0 && $0 < 100_000_000 }) else { continue }
                 best = (p, v)
                 break
             }
@@ -138,21 +187,30 @@ enum BillReader {
         return marked.max()
     }
 
-    /// The value for a label in cell `ci`: later in the same cell, then in the cells after it on the row (up to the
-    /// next label), then in the same column of the row below (table layout: labels on one row, values under them).
-    static func value<T>(_ cells: [String], _ ci: Int, _ key: String, _ next: String?, _ pick: (String) -> T?) -> T? {
-        if let r = cells[ci].range(of: key), let v = pick(String(cells[ci][r.upperBound...])) { return v }
+    /// Values that may belong to the label in cell `ci` of row `i`, most likely first: later in the same cell, then
+    /// in the cells after it on the row (up to the next label); in a table (labels on one row) the same column of the
+    /// row below; and for a label alone on its row, a lone value on the row just below, then just above. A slip
+    /// photographed a little turned can print a value half a line off its label, onto a row of its own.
+    static func near<T>(_ low: [String], _ i: Int, _ cells: [String], _ ci: Int, _ key: String,
+                        _ pick: (String) -> T?) -> [T] {
+        if let r = find(key, in: cells[ci]), let v = pick(String(cells[ci][r.upperBound...])) { return [v] }
         if ci + 1 < cells.count {
             for c in cells[(ci + 1)...] {
                 if hasWords(c) { break }
-                if let v = pick(c) { return v }
+                if let v = pick(c) { return [v] }
             }
         }
-        guard let next = next, !hasWords(next) else { return nil }
-        let below = next.components(separatedBy: cell)
-        if below.count == cells.count { return pick(below[ci]) }
-        if cells.count == 1 { return pick(next) }
-        return nil
+        if cells.count > 1 {
+            guard i + 1 < low.count, !hasWords(low[i + 1]) else { return [] }
+            let below = low[i + 1].components(separatedBy: cell)
+            guard below.count == cells.count, let v = pick(below[ci]) else { return [] }
+            return [v]
+        }
+        var out: [T] = []
+        for j in [i + 1, i - 1] where j >= 0 && j < low.count && !hasWords(low[j]) {
+            if let v = pick(low[j]) { out.append(v) }
+        }
+        return out
     }
 
     /// Amounts in a piece of text, in paise. Dates, times, percentages, unit counts and long reference numbers are skipped.
@@ -229,19 +287,51 @@ enum BillReader {
                               "curr. reading", "closing reading", "final reading", "present read"]
     static let previousKeys = ["previous reading", "prev reading", "prev. reading", "previous rdg", "prev rdg", "prev. rdg",
                                "past reading", "opening reading", "initial reading", "previous read"]
-    static let unitKeys = ["units consumed", "consumption (units)", "units billed", "total units", "kwh consumed",
-                           "energy consumed", "consumption", "units"]
+    /// The units the meter counted, as the bill states them.
+    static let consumptionKeys = ["units consumed", "consumption (units)", "consumption (kwh)", "kwh consumed",
+                                  "energy consumed", "total units", "consumption"]
+    /// A last resort for the units, never the subsidy lines: BESCOM's "Units chargeable" is what is left after
+    /// Gruha Jyothi's free units, not what the meter counted.
+    static let unitKeys = ["units billed", "billed units", "units"]
+    static let notUnits = ["chargeable", "entitlement", "eligible", "subsidy", "average", "free", "rate", "per unit"]
+    static let constantKeys = ["meter constant", "multiplying factor", "mult factor", "constant"]
 
-    static func labelled(_ low: [String], keys: [String], maxValue: Double = 10_000_000) -> Double? {
+    /// The values near the first line that carries one of the labels (tried in the order given), most likely first.
+    static func candidates(_ low: [String], keys: [String], maxValue: Double = 10_000_000, except: [String] = []) -> [Double] {
         for key in keys {
             for (i, l) in low.enumerated() {
                 let cells = l.components(separatedBy: cell)
-                guard let ci = cells.firstIndex(where: { $0.contains(key) }) else { continue }
-                let next = i + 1 < low.count ? low[i + 1] : nil
-                if let v = value(cells, ci, key, next, { firstNumber($0) }), v >= 0, v < maxValue { return v }
+                guard let ci = cells.firstIndex(where: { find(key, in: $0) != nil }),
+                      !except.contains(where: { find($0, in: cells[ci]) != nil }) else { continue }
+                let found = near(low, i, cells, ci, key, { firstNumber($0) }).filter { $0 >= 0 && $0 < maxValue }
+                if !found.isEmpty { return found }
             }
         }
-        return nil
+        return []
+    }
+
+    static func labelled(_ low: [String], keys: [String], maxValue: Double = 10_000_000) -> Double? {
+        candidates(low, keys: keys, maxValue: maxValue).first
+    }
+
+    /// Present and previous readings and the units, checked against each other: the pair whose difference is the
+    /// bill's stated consumption (times the meter constant) wins over a number that merely sits next to a label.
+    static func meterFigures(_ low: [String]) -> (present: Double?, previous: Double?, units: Double?) {
+        let p = candidates(low, keys: presentKeys)
+        let q = candidates(low, keys: previousKeys)
+        let u = candidates(low, keys: consumptionKeys, maxValue: 100_000)
+        let k = [1.0] + candidates(low, keys: constantKeys, maxValue: 1_000).filter { $0 > 1 && $0 == $0.rounded() }
+        for a in p {
+            for b in q where a > b {
+                for c in u where k.contains(where: { abs(c - (a - b) * $0) < 0.5 }) { return (a, b, c) }
+            }
+        }
+        // nothing to check against: the closest pair, as a month's units are far fewer than the readings themselves
+        let pair = p.flatMap { a in q.filter { a > $0 }.map { (a, $0) } }.min { $0.0 - $0.1 < $1.0 - $1.1 }
+        let present = pair?.0 ?? p.first, previous = pair?.1 ?? q.first
+        if let c = u.first { return (present, previous, c) }
+        if let a = present, let b = previous, a >= b { return (present, previous, a - b) }
+        return (present, previous, candidates(low, keys: unitKeys, maxValue: 100_000, except: notUnits).first)
     }
 
     static func firstNumber(_ raw: String) -> Double? {
@@ -257,20 +347,34 @@ enum BillReader {
     static let datePattern2 = #"\b\d{1,2}[-/ .]?(jan|feb|mar|apr|may|jun|jul|aug|sep|oct|nov|dec)[a-z]*[-/ .,]*\d{2,4}\b"#
     static let datePattern3 = #"\b(jan|feb|mar|apr|may|jun|jul|aug|sep|oct|nov|dec)[a-z]* \d{1,2},? \d{4}\b"#
     static let dateKeys = ["bill date", "billing date", "date of bill", "bill dt", "invoice date", "bill issue date",
-                           "statement date", "date of issue", "issue date", "bill generated on"]
+                           "statement date", "date of issue", "issue date", "bill generated on",
+                           "rdng date", "reading date", "date of reading", "bill period", "billing period"]
+    /// Dates that are not the bill's: due dates, and BESCOM's Gruha Jyothi registration date.
+    static let notBillDates = ["due", "last date", "reg date", "registration", "gjs", "valid", "birth", "connection date"]
 
     static func billDate(_ low: [String]) -> Date? {
         for key in dateKeys {
             for (i, l) in low.enumerated() {
-                guard let r = l.range(of: key) else { continue }
-                if let d = firstDate(String(l[r.upperBound...])) { return d }
+                guard let r = find(key, in: l) else { continue }
+                let rest = String(l[r.upperBound...])
+                // a billing period's end is the bill's date: "02/11/2026 - 02/12/2026"
+                if let d = key.hasSuffix("period") ? lastDate(rest) : firstDate(rest) { return d }
                 if i + 1 < low.count, let d = firstDate(low[i + 1]) { return d }
             }
         }
-        for l in low where !l.contains("due") && !l.contains("last date") {
+        for l in low where !notBillDates.contains(where: { find($0, in: l) != nil }) {
             if let d = firstDate(l) { return d }
         }
         return nil
+    }
+
+    static func lastDate(_ raw: String) -> Date? {
+        let s = raw.lowercased(), ns = s as NSString
+        guard let re = try? NSRegularExpression(pattern: datePattern1) else { return firstDate(raw) }
+        for m in re.matches(in: s, range: NSRange(location: 0, length: ns.length)).reversed() {
+            if let d = firstDate(ns.substring(with: m.range)) { return d }
+        }
+        return firstDate(raw)
     }
 
     static let monthWords = ["jan", "feb", "mar", "apr", "may", "jun", "jul", "aug", "sep", "oct", "nov", "dec"]
@@ -311,21 +415,36 @@ enum BillReader {
     // MARK: vendor and meter
 
     static let vendors: [(String, String)] = [
-        ("bescom", "BESCOM"), ("bwssb", "BWSSB"), ("act fibernet", "ACT Fibernet"), ("airtel", "Airtel"),
+        ("bescom", "BESCOM"), ("bangalore electricity supply", "BESCOM"), ("bengaluru electricity supply", "BESCOM"),
+        ("bwssb", "BWSSB"), ("act fibernet", "ACT Fibernet"), ("airtel", "Airtel"),
         ("jiofiber", "JioFiber"), ("jio fiber", "JioFiber"), ("hathway", "Hathway"), ("bsnl", "BSNL"),
         ("excitel", "Excitel"), ("tata power", "Tata Power"), ("adani electricity", "Adani Electricity"),
         ("bses", "BSES"), ("tangedco", "TANGEDCO"), ("msedcl", "MSEDCL"), ("mahadiscom", "MSEDCL"),
         ("cesc", "CESC"), ("kseb", "KSEB"), ("tsspdcl", "TSSPDCL"), ("bbmp", "BBMP"),
     ]
 
+    /// Companies known by the tax number on their bills: BESCOM's slips spell its name only in Kannada.
+    static let gstins: [(String, String)] = [("29aaccb1412g", "BESCOM")]
+
     static func vendor(_ clean: [String], _ low: [String]) -> String? {
         let text = low.joined(separator: " ")
         for (k, name) in vendors where text.contains(k) { return name }
-        let skip = ["bill", "invoice", "receipt", "date", "tax", "page", "statement", "customer", "account", "gstin"]
+        // letters and digits only, with the recogniser's usual swaps undone (l, i -> 1; o -> 0)
+        let squashed = String(text.compactMap { c -> Character? in
+            guard c.isLetter || c.isNumber else { return nil }
+            switch c {
+            case "l", "i": return "1"
+            case "o": return "0"
+            default: return c
+            }
+        })
+        for (k, name) in gstins where squashed.contains(k) { return name }
+        let skip = ["bill", "invoice", "receipt", "date", "tax", "page", "statement", "customer", "account", "gstin", "gstn",
+                    "details", "address", "consumer", "name"]
         for (i, l) in low.prefix(5).enumerated() {
             let letters = l.filter { $0.isLetter }.count
             guard letters >= 4, Double(letters) / Double(max(1, l.count)) > 0.6,
-                  !skip.contains(where: { l.contains($0) }) else { continue }
+                  !skip.contains(where: { find($0, in: l) != nil }) else { continue }
             let s = clean[i].components(separatedBy: cell).first?.trimmingCharacters(in: .whitespaces) ?? clean[i]
             return s.count > 44 ? String(s.prefix(44)) : s
         }

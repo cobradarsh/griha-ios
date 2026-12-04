@@ -46,6 +46,7 @@ struct SharedLine: Identifiable, Hashable {
     var shares: [String: Paise]     // floor id -> share
     var each: Paise                 // a tenant's share (whole rupees when the landlord's floor shares)
     var owner: String? = nil        // the landlord's floor, which takes what rounding leaves over
+    var skipped: [String] = []      // floors that share the other bills but have their own of this one
     var id: String { category.rawValue }
     /// True when the tenants' shares had to be rounded to whole rupees.
     var rounded: Bool { owner.map { shares[$0] != nil && shares[$0] != each } ?? false }
@@ -138,15 +139,18 @@ enum Ledger {
         Paise((paise / 100).rounded(.toNearestOrAwayFromZero)) * 100
     }
 
-    static func sharingFloors(_ d: GrihaData) -> [Floor] {
-        d.floors.filter { $0.sharesCommon }.sorted { $0.level < $1.level }
+    /// The floors that split the shared bills; with a category, the ones that split that bill (a floor with its own
+    /// Wi-Fi takes no share of the building's).
+    static func sharingFloors(_ d: GrihaData, for c: BillCategory? = nil) -> [Floor] {
+        d.floors.filter { f in c.map { f.shares($0) } ?? f.sharesCommon }.sorted { $0.level < $1.level }
     }
 
     static func shared(_ d: GrihaData, _ m: Month) -> [SharedLine] {
-        let ids = sharingFloors(d).map { $0.id }
+        let everyone = sharingFloors(d).map { $0.id }
         let owner = d.owner?.id
         var out: [SharedLine] = []
         for c in BillCategory.allCases where c != .electricity {
+            let ids = sharingFloors(d, for: c).map { $0.id }
             let bills = d.bills.filter { b in
                 guard b.floorID == nil, b.month == m, b.charge else { return false }
                 // An electricity bill with no floor can only be the common meter.
@@ -162,7 +166,8 @@ enum Ledger {
             let shares = split(total, among: ids, owner: owner)
             let tenant = ids.first { $0 != owner }.flatMap { shares[$0] }
             out.append(SharedLine(category: c, total: total, billCount: bills.count, fromFixed: fromFixed,
-                                  shares: shares, each: tenant ?? (shares.values.max() ?? 0), owner: owner))
+                                  shares: shares, each: tenant ?? (shares.values.max() ?? 0), owner: owner,
+                                  skipped: everyone.filter { !ids.contains($0) }))
         }
         return out
     }

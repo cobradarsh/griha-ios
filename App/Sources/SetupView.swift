@@ -72,7 +72,14 @@ struct SetupView: View {
                 NavigationLink(value: SetupRoute.fixed(c)) {
                     HStack(spacing: 12) {
                         Glyph(symbol: c.glyph, color: c.color, size: 34)
-                        Text(c.title).font(.system(size: 15)).foregroundStyle(Theme.text)
+                        VStack(alignment: .leading, spacing: 2) {
+                            Text(c.title).font(.system(size: 15)).foregroundStyle(Theme.text)
+                            let own = Ledger.sharingFloors(store.data).filter { !$0.shares(c) }
+                            if !own.isEmpty {
+                                Text("Split \(Ledger.sharingFloors(store.data, for: c).count) ways · \(own.map { $0.title }.joined(separator: ", ")) \(own.count == 1 ? "has its" : "have their") own")
+                                    .font(.system(size: 12)).foregroundStyle(Theme.faint)
+                            }
+                        }
                         Spacer()
                         let v = (store.data.settings.fixed[c.rawValue] ?? []).value(at: store.month)
                         Text(v == 0 ? "From bills" : "\(Money.format(v))/month")
@@ -180,6 +187,23 @@ struct FloorEditor: View {
                     }
                     Toggle("Takes a share of shared bills", isOn: $f.sharesCommon).tint(Theme.gold).foregroundStyle(Theme.text)
                 }
+                if f.sharesCommon {
+                    Card {
+                        SectionTitle(text: "Shares these bills")
+                        ForEach(BillCategory.shared) { c in
+                            Toggle(isOn: shareBinding(c)) {
+                                HStack(spacing: 10) {
+                                    Glyph(symbol: c.glyph, color: c.color, size: 30)
+                                    Text(c.title).font(.system(size: 15)).foregroundStyle(Theme.text)
+                                }
+                            }
+                            .tint(Theme.gold)
+                        }
+                        Text("Turn one off when this floor has its own, like its own Wi-Fi: that bill is then split between the other floors.")
+                            .font(.system(size: 12)).foregroundStyle(Theme.faint)
+                            .fixedSize(horizontal: false, vertical: true)
+                    }
+                }
                 if !f.isOwner {
                     InputField(title: "Tenant", text: $f.tenant, placeholder: "Name")
                     InputField(title: "Phone", text: $f.phone, placeholder: "For calls and messages", keyboard: .phonePad)
@@ -226,6 +250,14 @@ struct FloorEditor: View {
         .navigationBarTitleDisplayMode(.inline)
         .keyboardDone()
         .onAppear(perform: load)
+    }
+
+    private func shareBinding(_ c: BillCategory) -> Binding<Bool> {
+        Binding(get: { !f.skips.contains(c) },
+                set: { on in
+                    f.skips.removeAll { $0 == c }
+                    if !on { f.skips.append(c) }
+                })
     }
 
     private func load() {
@@ -275,7 +307,7 @@ struct FixedChargeEditor: View {
                 AmountField(title: "Fixed amount every month", text: $amount)
                 Text("Starting from").font(.system(size: 13, weight: .medium)).foregroundStyle(Theme.dim)
                 MonthSwitcher(month: $from, compact: true)
-                Text("Used for any month without a \(category == .wifi ? category.title : category.title.lowercased()) bill, split equally between \(Ledger.sharingFloors(store.data).count) floors. Leave it empty to use bills only.")
+                Text("Used for any month without a \(category == .wifi ? category.title : category.title.lowercased()) bill, split equally between \(Ledger.sharingFloors(store.data, for: category).count) floors. Leave it empty to use bills only.")
                     .font(.system(size: 13)).foregroundStyle(Theme.faint)
                 GoldButton(title: "Save", symbol: "checkmark") {
                     store.setFixed(category, Money.parse(amount) ?? 0, from: from)

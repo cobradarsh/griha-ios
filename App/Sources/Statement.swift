@@ -2,7 +2,19 @@ import UIKit
 
 /// A floor's month as a message or an A4 PDF (with the month's bills after it), and single bills as PDF.
 enum Statement {
-    static func text(_ fm: FloorMonth, sharing: Int) -> String {
+    /// "split equally between 4 floors", naming any bill this floor shares with fewer: "(Wi-Fi between 3)".
+    static func splitNote(_ fm: FloorMonth, _ b: BuildingMonth) -> String {
+        var s = "split equally between \(b.sharing) floors"
+        let other = b.shared.filter { line in
+            line.shares.count != b.sharing && fm.lines.contains { $0.kind == .shared(line.category) }
+        }
+        if !other.isEmpty {
+            s += " (" + other.map { "\($0.category.title) between \($0.shares.count)" }.joined(separator: ", ") + ")"
+        }
+        return s
+    }
+
+    static func text(_ fm: FloorMonth, building b: BuildingMonth) -> String {
         var s = "\(fm.floor.title) · \(fm.month.title)\n"
         if !fm.floor.tenant.isEmpty && !fm.floor.isOwner { s += "\(fm.floor.tenant)\n" }
         s += "\n"
@@ -19,7 +31,7 @@ enum Statement {
             s += "\nDue by \(Dates.medium(fm.month.date(day: fm.floor.dueDay)))"
         }
         if fm.shared != 0 {
-            s += "\n\nShared bills are split equally between \(sharing) floors"
+            s += "\n\nShared bills are " + splitNote(fm, b)
             s += (fm.lines.contains { $0.detail.hasSuffix(", rounded") }) ? ", rounded to the rupee." : "."
         }
         return s
@@ -34,11 +46,11 @@ enum Statement {
         fmt.documentInfo = [kCGPDFContextTitle as String: "\(fm.floor.title) · \(fm.month.title)",
                             kCGPDFContextCreator as String: "Griha"]
         let r = UIGraphicsPDFRenderer(bounds: page, format: fmt)
-        let sharing = store.building(fm.month).sharing
+        let bm = store.building(fm.month)
         do {
             try r.writePDF(to: url) { ctx in
                 ctx.beginPage()
-                drawStatement(fm, sharing: sharing, settings: store.data.settings, hasBills: !bills.isEmpty)
+                drawStatement(fm, building: bm, settings: store.data.settings, hasBills: !bills.isEmpty)
                 for b in bills {
                     for (i, p) in b.pages.enumerated() {
                         guard let img = store.pageImage(b, p) else { continue }
@@ -118,7 +130,7 @@ enum Statement {
         draw(subtitle, 48, 86, font(12), UIColor(white: 0.75, alpha: 1))
     }
 
-    static func drawStatement(_ fm: FloorMonth, sharing: Int, settings: Settings, hasBills: Bool) {
+    static func drawStatement(_ fm: FloorMonth, building bm: BuildingMonth, settings: Settings, hasBills: Bool) {
         let f = fm.floor
         drawHeader(f.isOwner ? "Your costs" : "Rent statement", "\(fm.month.title) · \(f.title) · \(f.kind)", settings: settings)
         var y: CGFloat = 146
@@ -166,7 +178,7 @@ enum Statement {
         }
         var foot: [String] = []
         if fm.shared != 0 {
-            foot.append("Shared bills (water, common electricity, Wi-Fi, garbage, maintenance) are split equally between \(sharing) floors"
+            foot.append("Shared bills are " + splitNote(fm, bm)
                         + ((fm.lines.contains { $0.detail.hasSuffix(", rounded") }) ? ", rounded to the rupee." : "."))
         }
         if !fm.electricityBilled && f.collects { foot.append("This month's electricity bill has not come yet; it will be added when it does.") }

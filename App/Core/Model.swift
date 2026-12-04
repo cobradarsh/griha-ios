@@ -84,12 +84,13 @@ struct Floor: Identifiable, Hashable, Codable {
     var since: Month                // first month tracked
     var vacant = false
     var sharesCommon = true         // takes a share of the shared bills
+    var skips: [BillCategory] = []  // shared bills it has its own of (the 3rd floor's own Wi-Fi): no share of those
     var deposit: Paise = 0
     var meterID = ""                // electricity account / RR number, matched when a bill is read
     var startReading: Double? = nil // meter reading before the first tracked month
 
     enum CodingKeys: String, CodingKey {
-        case id, level, bhk, isOwner, tenant, phone, rent, dueDay, since, vacant, sharesCommon, deposit, meterID, startReading
+        case id, level, bhk, isOwner, tenant, phone, rent, dueDay, since, vacant, sharesCommon, skips, deposit, meterID, startReading
     }
 
     var name: String { level == 0 ? "Ground" : Floor.ordinal(level) }
@@ -97,6 +98,8 @@ struct Floor: Identifiable, Hashable, Codable {
     var short: String { level == 0 ? "G" : String(level) }
     var kind: String { "\(bhk)BHK" }
     var collects: Bool { !isOwner && !vacant }
+    /// Takes a share of this shared bill.
+    func shares(_ c: BillCategory) -> Bool { sharesCommon && !skips.contains(c) }
     func rent(at m: Month) -> Paise { rent.value(at: m) }
 
     static func ordinal(_ n: Int) -> String {
@@ -196,7 +199,7 @@ struct Settings: Codable, Hashable {
 }
 
 struct GrihaData: Codable {
-    var version = 1
+    var version = 2
     var floors: [Floor]
     var bills: [Bill] = []
     var readings: [Reading] = []
@@ -207,12 +210,13 @@ struct GrihaData: Codable {
 
     enum CodingKeys: String, CodingKey { case version, floors, bills, readings, payments, adjustments, notes, settings }
 
-    /// The building as the user described it: Ground = 1BHK, 1st to 3rd = 2BHK, the landlord on the 2nd.
+    /// The building as the user described it: Ground = 1BHK, 1st to 3rd = 2BHK, the landlord on the 2nd; and
+    /// (2026-12-04) the 3rd floor has its own Wi-Fi, so the building's Wi-Fi is split between the other three.
     static func defaultFloors(since: Month) -> [Floor] {
         [Floor(id: "g", level: 0, bhk: 1, since: since),
          Floor(id: "f1", level: 1, bhk: 2, since: since),
          Floor(id: "f2", level: 2, bhk: 2, isOwner: true, since: since),
-         Floor(id: "f3", level: 3, bhk: 2, since: since)]
+         Floor(id: "f3", level: 3, bhk: 2, since: since, skips: [.wifi])]
     }
 
     static func fresh(_ now: Date = Date()) -> GrihaData {
@@ -263,6 +267,7 @@ extension Floor {
         since = c.get(.since, Month.current())
         vacant = c.get(.vacant, false)
         sharesCommon = c.get(.sharesCommon, true)
+        skips = c.list(.skips)
         deposit = c.get(.deposit, 0)
         meterID = c.get(.meterID, "")
         startReading = c.opt(.startReading)
@@ -353,6 +358,11 @@ extension GrihaData {
         version = c.get(.version, 1)
         let fl: [Floor] = c.list(.floors)
         floors = fl.isEmpty ? GrihaData.defaultFloors(since: Month.current()) : fl
+        // Files from version 1 were made before the user said the 3rd floor has its own Wi-Fi (2026-12-04).
+        if version < 2, !fl.isEmpty, let i = floors.firstIndex(where: { $0.id == "f3" }), !floors[i].skips.contains(.wifi) {
+            floors[i].skips.append(.wifi)
+        }
+        version = max(version, 2)
         bills = c.list(.bills)
         readings = c.list(.readings)
         payments = c.list(.payments)

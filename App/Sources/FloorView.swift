@@ -186,7 +186,7 @@ struct FloorView: View {
     private func share(_ fm: FloorMonth, _ kind: ShareKind) {
         switch kind {
         case .text:
-            Share.present([Statement.text(fm, sharing: store.building(fm.month).sharing)])
+            Share.present([Statement.text(fm, building: store.building(fm.month))])
         case .pdf(let withBills):
             let bills = withBills ? store.bills(for: fm) : []
             if let url = Statement.pdf(fm, bills: bills, store: store) { Share.present([url]) }

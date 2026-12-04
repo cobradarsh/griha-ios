@@ -61,6 +61,9 @@ struct BillEditorView: View {
                 VStack(alignment: .leading, spacing: 18) {
                     if !pages.isEmpty { pageStrip }
                     if reading || guess != nil { readCard }
+                    if !isNew && !bill.pages.isEmpty && !reading && guess == nil {
+                        GhostButton(title: "Read the bill again", symbol: "text.viewfinder") { Task { await reread() } }
+                    }
                     categoryGrid
                     payerPicker
                     Card {
@@ -166,7 +169,7 @@ struct BillEditorView: View {
             ScrollView(.horizontal, showsIndicators: false) {
                 HStack(spacing: 8) {
                     if bill.category != .electricity {
-                        Chip(label: "Shared · split \(Ledger.sharingFloors(store.data).count) ways", symbol: "person.2.fill",
+                        Chip(label: "Shared · split \(Ledger.sharingFloors(store.data, for: bill.category).count) ways", symbol: "person.2.fill",
                              selected: payer == .shared) { pick(.shared) }
                     }
                     ForEach(store.data.floorsTopDown) { f in
@@ -236,7 +239,8 @@ struct BillEditorView: View {
             Toggle(isOn: $saveReading) {
                 VStack(alignment: .leading, spacing: 3) {
                     Text("Save meter reading \(Money.units(r.value))").font(.system(size: 15, weight: .semibold)).foregroundStyle(Theme.text)
-                    Text("As \(r.floor.title)'s reading for \(bill.month.title), to check the bill.")
+                    Text("As \(r.floor.title)'s reading for \(bill.month.title)"
+                         + (guess?.previous.map { ", after \(Money.units($0))" } ?? "") + ", to check the bill.")
                         .font(.system(size: 12)).foregroundStyle(Theme.faint)
                 }
             }
@@ -278,6 +282,25 @@ struct BillEditorView: View {
         apply(g)
     }
 
+    /// A saved bill's pages read again (after a reader fix): what the bill says replaces the amount, units, date and
+    /// company shown here, and its reading is offered again. Nothing is kept until "Save bill".
+    private func reread() async {
+        guard !reading else { return }
+        let b = bill
+        let imgs = b.pages.compactMap { store.pageImage(b, $0) }
+        guard !imgs.isEmpty else { error = "This bill's pages couldn't be opened."; return }
+        reading = true
+        let meters = store.meterIDs
+        let (g, _) = await Task.detached(priority: .userInitiated) { TextReader.read(imgs, meters: meters) }.value
+        reading = false
+        guess = g
+        saveReading = true
+        if let a = g.amount { amountText = Money.plain(a) }
+        if let v = g.vendor { bill.title = v }
+        if let d = g.billDate { hasDate = true; date = d }
+        if let u = g.units { unitsText = Money.units(u).replacingOccurrences(of: ",", with: "") }
+    }
+
     private func apply(_ g: BillGuess) {
         if amountText.isEmpty, let a = g.amount { amountText = Money.plain(a) }
         if bill.title.isEmpty, let v = g.vendor { bill.title = v }
@@ -317,6 +340,7 @@ struct BillEditorView: View {
         store.saveBill(b, images: pages)
         if let r = suggestedReading, saveReading, b.floorID == r.floor.id {
             store.setReading(r.floor.id, b.month, r.value, date: b.billDate ?? Date())
+            if let prev = guess?.previous, prev <= r.value { store.startMeter(r.floor.id, before: b.month, at: prev) }
         }
         store.flash(isNew ? "Bill saved" : "Bill updated")
         onClose()
