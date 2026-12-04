@@ -231,6 +231,9 @@ struct CoreTests {
         eq(b7.shared.first { $0.category == .water }!.shares.count, 4, "water still split 4 ways")
         eq(b7.sharing, 4, "the building still shares 4 ways")
         eq(Ledger.sharingFloors(d7, for: .wifi).map { $0.id }, ["g", "f1", "f2"], "Wi-Fi floors")
+        eq(Ledger.ownNote(ways: 3, own: ["3rd floor"]), "Split 3 ways · 3rd floor has its own", "note for one floor")
+        eq(Ledger.ownNote(ways: 2, own: ["1st floor", "3rd floor"]), "Split 2 ways · 1st floor, 3rd floor have their own",
+           "note for two floors")
 
         // extra charge and discount
         var d5 = d

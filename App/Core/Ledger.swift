@@ -145,6 +145,11 @@ enum Ledger {
         d.floors.filter { f in c.map { f.shares($0) } ?? f.sharesCommon }.sorted { $0.level < $1.level }
     }
 
+    /// "Split 3 ways · 3rd floor has its own", for a shared bill some floors have their own of.
+    static func ownNote(ways: Int, own: [String]) -> String {
+        "Split \(ways) ways · " + own.joined(separator: ", ") + (own.count == 1 ? " has its own" : " have their own")
+    }
+
     static func shared(_ d: GrihaData, _ m: Month) -> [SharedLine] {
         let everyone = sharingFloors(d).map { $0.id }
         let owner = d.owner?.id

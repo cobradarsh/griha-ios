@@ -274,7 +274,7 @@ private struct SharedCard: View {
                 Text(s.category.title).font(.system(size: 15, weight: .medium)).foregroundStyle(Theme.text)
                 Text(source(s)).font(.system(size: 12)).foregroundStyle(s.total == 0 ? Theme.amber : Theme.faint)
                 if !s.skipped.isEmpty {
-                    Text("Split \(s.shares.count) ways · \(names(s.skipped)) \(s.skipped.count == 1 ? "has its" : "have their") own")
+                    Text(Ledger.ownNote(ways: s.shares.count, own: titles(s.skipped)))
                         .font(.system(size: 12)).foregroundStyle(Theme.faint)
                 }
             }
@@ -304,14 +304,15 @@ private struct SharedCard: View {
             return [ShareGroup(label: "A rented floor's share", amount: rented.first?.shared ?? b.shared.reduce(0) { $0 + $1.each })]
         }
         return byAmount.keys.sorted(by: >).map { v in
-            let names = byAmount[v, default: []].sorted { $0.floor.level < $1.floor.level }.map { $0.floor.name }
-            let list = names.count == 1 ? names[0] : names.dropLast().joined(separator: ", ") + " and " + (names.last ?? "")
-            return ShareGroup(label: names.count == 1 ? "\(list) floor's share" : "\(list) floors, each", amount: v)
+            let floors: [String] = byAmount[v, default: []].sorted { $0.floor.level < $1.floor.level }.map { $0.floor.name }
+            let list: String = floors.count == 1 ? floors[0] : floors.dropLast().joined(separator: ", ") + " and " + (floors.last ?? "")
+            let label: String = floors.count == 1 ? list + " floor's share" : list + " floors, each"
+            return ShareGroup(label: label, amount: v)
         }
     }
 
-    private func names(_ ids: [String]) -> String {
-        ids.compactMap { id in b.floors.first { $0.floor.id == id }?.floor.title }.joined(separator: ", ")
+    private func titles(_ ids: [String]) -> [String] {
+        ids.compactMap { id in b.floors.first { $0.floor.id == id }?.floor.title }
     }
 
     private func source(_ s: SharedLine) -> String {

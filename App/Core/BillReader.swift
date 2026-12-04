@@ -78,10 +78,10 @@ enum BillReader {
         g.amount = amount(low)
         g.vendor = vendor(clean, low)
         g.billDate = billDate(low)
-        let meter = meterFigures(low)
-        g.present = meter.present
-        g.previous = meter.previous
-        g.units = meter.units
+        let figures = meterFigures(low)
+        g.present = figures.present
+        g.previous = figures.previous
+        g.units = figures.units
         g.meterMatch = meter(low, meters)
         return g
     }

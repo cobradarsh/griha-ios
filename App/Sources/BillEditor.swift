@@ -239,8 +239,8 @@ struct BillEditorView: View {
             Toggle(isOn: $saveReading) {
                 VStack(alignment: .leading, spacing: 3) {
                     Text("Save meter reading \(Money.units(r.value))").font(.system(size: 15, weight: .semibold)).foregroundStyle(Theme.text)
-                    Text("As \(r.floor.title)'s reading for \(bill.month.title)"
-                         + (guess?.previous.map { ", after \(Money.units($0))" } ?? "") + ", to check the bill.")
+                    let after: String = guess?.previous.map { ", after " + Money.units($0) } ?? ""
+                    Text("As \(r.floor.title)'s reading for \(bill.month.title)\(after), to check the bill.")
                         .font(.system(size: 12)).foregroundStyle(Theme.faint)
                 }
             }

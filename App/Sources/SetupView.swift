@@ -76,7 +76,7 @@ struct SetupView: View {
                             Text(c.title).font(.system(size: 15)).foregroundStyle(Theme.text)
                             let own = Ledger.sharingFloors(store.data).filter { !$0.shares(c) }
                             if !own.isEmpty {
-                                Text("Split \(Ledger.sharingFloors(store.data, for: c).count) ways · \(own.map { $0.title }.joined(separator: ", ")) \(own.count == 1 ? "has its" : "have their") own")
+                                Text(Ledger.ownNote(ways: Ledger.sharingFloors(store.data, for: c).count, own: own.map { $0.title }))
                                     .font(.system(size: 12)).foregroundStyle(Theme.faint)
                             }
                         }
